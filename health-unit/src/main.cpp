@@ -6,7 +6,7 @@
 //   - the battery's voltage, current and power, with an INA219, and works
 //     out its charge and time left
 // and broadcasts both on the hotspot once a second (UDP port 4210), where
-// the car screen hears them, the same way the camera sends road widths.
+// the car screen hears them.
 //
 // It never talks to the server: the website stays exactly as it is.
 //

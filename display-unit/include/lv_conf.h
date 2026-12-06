@@ -10,7 +10,8 @@
 #define LV_COLOR_DEPTH 16
 #define LV_COLOR_16_SWAP 0
 
-// Use the normal heap; big blocks go to the board's 8 MB PSRAM
+// Use the normal heap. This board has no PSRAM, so LVGL, Wi-Fi and the
+// server's messages all share the ESP32's 320 KB of internal RAM.
 #define LV_MEM_CUSTOM 1
 #define LV_MEM_CUSTOM_INCLUDE <stdlib.h>
 #define LV_MEM_CUSTOM_ALLOC malloc
@@ -35,11 +36,10 @@
 #define LV_USE_PERF_MONITOR 0
 #define LV_USE_MEM_MONITOR 0
 
+#define LV_FONT_MONTSERRAT_12 1
 #define LV_FONT_MONTSERRAT_14 1
 #define LV_FONT_MONTSERRAT_16 1
 #define LV_FONT_MONTSERRAT_20 1
-#define LV_FONT_MONTSERRAT_28 1
-#define LV_FONT_MONTSERRAT_40 1
 #define LV_FONT_DEFAULT &lv_font_montserrat_16
 
 #define LV_USE_THEME_DEFAULT 1

@@ -185,13 +185,12 @@ html { scroll-behavior: smooth; }
     <li><a href="#gps">GPS outdoors</a></li>
     <li><a href="#compass">Calibrate the compass</a></li>
     <li><a href="#website">See it on the website</a></li>
-    <li><a href="#camera">Phone camera</a></li>
     <li><a href="#everyday">Every time after</a></li>
     <li><a href="#trouble">When something's wrong</a></li>
     <li><a href="#safety">Safety</a></li>
   </ol>
   <div class="progress"><span id="progText">0 of 0 steps done</span><div class="bar"><i id="progBar"></i></div></div>
-  <div style="margin-top:14px;font-size:13px">Other guides: <a href="health-guide.html">health unit</a> · <a href="camera-guide.html">camera</a></div>
+  <div style="margin-top:14px;font-size:13px">Other guides: <a href="health-guide.html">health unit</a></div>
 </nav>
 
 <main>
@@ -214,7 +213,7 @@ html { scroll-behavior: smooth; }
   </div>
   <h3>You also need</h3>
   <ul>
-    <li>Your <b>laptop</b> (Windows), to load the code and later run the camera program.</li>
+    <li>Your <b>laptop</b> (Windows), to load the code.</li>
     <li>A <b>USB data cable</b> that fits the ESP32: micro-USB on most DevKit boards, USB-C on some. Many cables that come with phones only charge and won't work. If you have a few, try them all.</li>
     <li>Your <b>phone</b> with mobile data, for the hotspot.</li>
     <li>Your Narrow Road <b>account</b> username and password (the one from the Android app).</li>
@@ -572,46 +571,23 @@ Type help for the heading calibration commands
 </section>
 
 <!-- 13 -->
-<section class="stage" id="camera">
-  <div class="stage-head"><span class="stage-no">13</span><h2>Add the phone camera</h2><span class="time">do this last</span></div>
-  <p>Do this only after stages 9 to 12 work. The phone films the road ahead, the laptop measures the road's width, and it sends each reading over the hotspot to the ESP32.</p>
-  <ol class="steps">
-    <li><input type="checkbox" id="s-cam-py"><div><b>Install the camera program's parts on the laptop (once).</b>
-      <p>In VS Code: <b>File → Open Folder</b>, choose the top <span class="mono">narrow-road-hardware</span> folder. Open a terminal with <b>Terminal → New Terminal</b>, then type:</p>
-<pre><code>pip install -r camera-unit/python/requirements.txt</code></pre></div></li>
-    <li><input type="checkbox" id="s-cam-app"><div><b>Install IP Webcam on the phone</b> (Play Store), open it, scroll to the bottom and tap <b>Start server</b>. It shows an address such as <span class="mono">http://192.168.43.1:8080</span>. Write it down.</div></li>
-    <li><input type="checkbox" id="s-cam-join"><div><b>Join the laptop to the phone hotspot.</b>
-      <p>If IP Webcam's address doesn't open in the laptop browser: open a terminal, type <code>ipconfig</code>, and find the Wi-Fi adapter's <b>Default Gateway</b>. That number is the phone. Use <span class="mono">http://THAT-NUMBER:8080</span>.</p></div></li>
-    <li><input type="checkbox" id="s-cam-mount"><div><b>Mount the phone firmly</b> in the car: centred, looking straight ahead and slightly down, so the road 4 to 8 m ahead is in the lower half of the picture. A windscreen phone holder works. If it moves later, calibrate again.</div></li>
-    <li><input type="checkbox" id="s-cam-cal"><div><b>Calibrate the camera once.</b>
-      <p>On flat ground, put four markers (stones or chalk crosses) at the corners of a rectangle <b>2 m wide</b>, from <b>4 m to 8 m ahead</b> of the camera, centred on the car. Measure along the ground from directly below the phone. Then:</p>
-<pre><code>cd camera-unit/python
-python calibrate.py --source http://192.168.43.1:8080/video</code></pre>
-      <p>A window shows the picture. Click the markers in this order: <b>near-left, near-right, far-right, far-left</b>. Press <kbd>Enter</kbd>. It saves <code>calibration.json</code>.</p></div></li>
-    <li><input type="checkbox" id="s-cam-run"><div><b>Run it while driving:</b>
-<pre><code>python width.py --source http://192.168.43.1:8080/video</code></pre>
-      <p>If Windows asks whether Python may use the network, click <b>Allow</b>. The ESP32's status line now ends with <span class="mono">camera: 3.2 m, 0s ago</span>. Press <kbd>q</kbd> in the picture window to stop.</p></div></li>
-  </ol>
-</section>
-
-<!-- 14 -->
 <section class="stage" id="everyday">
-  <div class="stage-head"><span class="stage-no">14</span><h2>Every time after the first setup</h2></div>
+  <div class="stage-head"><span class="stage-no">13</span><h2>Every time after the first setup</h2></div>
   <p>No uploading and no calibrating. Just:</p>
   <div class="table-box"><table>
     <thead><tr><th>Order</th><th>Do this</th></tr></thead>
     <tbody>
-      <tr><td class="num">1</td><td>Phone: turn on the <b>hotspot</b> and mobile data. For the camera, also open <b>IP Webcam → Start server</b></td></tr>
+      <tr><td class="num">1</td><td>Phone: turn on the <b>hotspot</b> and mobile data</td></tr>
       <tr><td class="num">2</td><td>ESP32: give it <b>USB power</b> (laptop, power bank, or a USB car charger). It joins the hotspot and connects in about 10 to 60 seconds</td></tr>
-      <tr><td class="num">3</td><td>Laptop: join the hotspot, and for the camera run <code>python width.py --source http://…:8080/video</code></td></tr>
+      <tr><td class="num">3</td><td>Laptop: join the hotspot</td></tr>
       <tr><td class="num">4</td><td>Browser: open the dashboard and log in</td></tr>
     </tbody>
   </table></div>
 </section>
 
-<!-- 15 -->
+<!-- 14 -->
 <section class="stage" id="trouble">
-  <div class="stage-head"><span class="stage-no">15</span><h2>When something's wrong</h2></div>
+  <div class="stage-head"><span class="stage-no">14</span><h2>When something's wrong</h2></div>
   <div class="table-box"><table>
     <thead><tr><th>Problem</th><th>Most likely cause</th><th>Fix</th></tr></thead>
     <tbody>
@@ -633,9 +609,9 @@ python calibrate.py --source http://192.168.43.1:8080/video</code></pre>
   <p>For anything else: copy the serial monitor text (select it, then <kbd>Ctrl</kbd>+<kbd>C</kbd>) and send it to Claude. Replace any password in it with <span class="mono">****</span> first.</p>
 </section>
 
-<!-- 16 -->
+<!-- 15 -->
 <section class="stage" id="safety">
-  <div class="stage-head"><span class="stage-no">16</span><h2>Safety</h2></div>
+  <div class="stage-head"><span class="stage-no">15</span><h2>Safety</h2></div>
   <div class="callout warn"><strong>Leave the Li-ion cells in the box for now</strong>
     <p>Without a charger and protection board they can overheat or catch fire if shorted or wired wrongly.</p>
     <ul>

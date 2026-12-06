@@ -2,7 +2,7 @@
 
 It does, from a laptop, exactly what the units do, message for message:
   main unit:    log in, link a device, connect to /vehicle with the token,
-                register, send telemetry and headings, send a suggestion
+                register, send telemetry and headings
   display unit: log in, join Socket.IO with the token, identify, and read
                 session:assigned and vehicles:update
 It also checks the server's refusal messages are the ones the firmware
@@ -176,7 +176,6 @@ def main():
     p.add_argument("--password")
     p.add_argument("--create", action="store_true", help="make test accounts (test servers only)")
     p.add_argument("--save-updates", help="write the vehicles:update messages to this file")
-    p.add_argument("--no-suggestion", action="store_true", help="don't send a test suggestion")
     args = p.parse_args()
     server = args.server.rstrip("/")
     device_id = "esp32-0000test0001"
@@ -240,29 +239,10 @@ def main():
         check(kind == "IN_NARROW_ROAD", "inside the road, the alert is IN_NARROW_ROAD", str(kind))
         check(len(own.get("currentRoads", [])) == 1, "the road's outline is sent to the screen")
         size = len(json.dumps(screen.updates[-1]))
-        check(size < 262144, "vehicles:update fits the screen's message limit", f"{size} bytes")
+        check(size < 65536, "vehicles:update fits the screen's message limit", f"{size} bytes")
     if args.save_updates:
         with open(args.save_updates, "w") as f:
             json.dump({"vehicleId": screen.vehicle_id, "updates": screen.updates}, f)
-
-    if not args.no_suggestion:
-        print("Camera suggestion (main unit)")
-        # The shape NarrowDetector makes, sent as server_link.cpp builds it
-        clat, clon = lat + 0.001, lon + 0.001
-        m_lat, m_lon = 1 / 110540, 1 / (111320 * math.cos(math.radians(clat)))
-        poly = [[clat + i * 3 * m_lat, clon - 1.5 * m_lon] for i in range(10)] + \
-               [[clat + i * 3 * m_lat, clon + 1.5 * m_lon] for i in reversed(range(10))]
-        body = ('{"name":"Narrow road (car camera)","polygon":['
-                + ",".join("[%.7f,%.7f]" % (a, b) for a, b in poly)
-                + '],"reason":"Found by the car camera: about 3.0 m wide along 27 m (100% of readings narrow)"}')
-        req = urllib.request.Request(server + "/api/narrow-road-suggestions", data=body.encode(), method="POST")
-        req.add_header("Content-Type", "application/json")
-        req.add_header("Authorization", f"Bearer {token}")
-        try:
-            with urllib.request.urlopen(req, timeout=70) as r:
-                check(r.status == 201, "suggestion accepted (201)", "review it on the admin page")
-        except urllib.error.HTTPError as e:
-            check(False, "suggestion accepted", f"HTTP {e.code} {e.read()[:120]!r}")
 
     print("Refusals the firmware recognises")
     bad = websocket.create_connection(ws_url(server, "/vehicle"),

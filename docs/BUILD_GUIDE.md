@@ -17,7 +17,7 @@ If a step doesn't turn out as described, stop there and send the serial monitor 
 | **GY-271 compass** | No | Measures the earth's magnetic field, which tells which way the car faces. The ESP32 sets it up each time it starts |
 | **Breadboard** | No | A board full of holes that joins wires together without soldering |
 | **Jumper wires** | No | Short wires with pins on the ends. **Male** end = a pin that goes into a hole. **Female** end = a socket that slides over a pin |
-| **4 × Li-ion cells** | No | **Leave these in the box for now.** They need a charger board first. See Stage 16 |
+| **4 × Li-ion cells** | No | **Leave these in the box for now.** They need a charger board first. See Stage 15 |
 
 **You also need:**
 - Your **laptop**.
@@ -376,52 +376,18 @@ Your phone app gets logged out. That's expected: one account drives one car devi
 
 ---
 
-## Stage 13: add the phone camera (do this last)
-
-Only after Stages 9 to 12 work.
-
-- [ ] **Install the camera program's parts (once).**
-  1. In VS Code, **File → Open Folder** and choose the top `narrow-road-hardware` folder.
-  2. Open **Terminal → New Terminal** and type:
-
-     ```
-     pip install -r camera-unit/python/requirements.txt
-     ```
-- [ ] **Install IP Webcam on the phone** (Play Store). Open it, scroll to the bottom and tap **Start server**. It shows an address like `http://192.168.43.1:8080`. Write it down.
-- [ ] **Join the laptop to the phone hotspot.** If IP Webcam's address doesn't work: in a terminal, type `ipconfig` and find the Wi-Fi adapter's **Default Gateway**. That number is the phone; use `http://THAT-NUMBER:8080`.
-- [ ] **Mount the phone firmly** in the car: centred, looking straight ahead and slightly down, so the road 4 to 8 m ahead is in the lower half of the picture. A windscreen phone holder works. If it moves, calibrate again.
-- [ ] **Calibrate the camera once.**
-  1. On flat ground, put four markers (stones or chalk crosses) at the corners of a rectangle **2 m wide**, from **4 m to 8 m ahead** of the camera, centred on the car. Measure along the ground from directly below the phone.
-  2. Run:
-
-     ```
-     cd camera-unit/python
-     python calibrate.py --source http://192.168.43.1:8080/video
-     ```
-
-  3. In the window, click the markers in this order: **near-left, near-right, far-right, far-left**, then press `Enter`. It saves `calibration.json`.
-- [ ] **Run it while driving:**
-
-  ```
-  python width.py --source http://192.168.43.1:8080/video
-  ```
-
-  If Windows asks whether Python may use the network, click **Allow**. The ESP32's status line then ends with `camera: 3.2 m, 0s ago`. Press `q` in the picture window to stop.
-
----
-
-## Stage 14: every time after the first setup
+## Stage 13: every time after the first setup
 
 No uploading, no calibrating:
 
-1. **Phone:** hotspot and mobile data on. For the camera, also **IP Webcam → Start server**.
+1. **Phone:** hotspot and mobile data on.
 2. **ESP32:** give it USB power (laptop, power bank, or USB car charger). It connects in 10 to 60 seconds.
-3. **Laptop:** join the hotspot. For the camera, run `python width.py --source http://…:8080/video`.
+3. **Laptop:** join the hotspot.
 4. **Browser:** open the dashboard and log in.
 
 ---
 
-## Stage 15: when something's wrong
+## Stage 14: when something's wrong
 
 | Problem | Most likely cause | Fix |
 |---|---|---|
@@ -443,7 +409,7 @@ For anything else: select the serial monitor text, copy it with `Ctrl+C`, and se
 
 ---
 
-## Stage 16: safety
+## Stage 15: safety
 
 **Leave the Li-ion cells in the box for now.** Without a charger and protection board they can overheat or catch fire if shorted or wired wrongly.
 

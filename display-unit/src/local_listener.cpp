@@ -1,9 +1,9 @@
-#include "camera_listener.h"
+#include "local_listener.h"
 
 #include <ArduinoJson.h>
 #include <WiFi.h>
 
-void CameraListener::update(uint16_t port) {
+void LocalListener::update(uint16_t port) {
   bool wifiUp = WiFi.status() == WL_CONNECTED;
 
   if (!wifiUp) {
@@ -14,7 +14,7 @@ void CameraListener::update(uint16_t port) {
 
   if (!listening_) {
     listening_ = udp_.begin(port);
-    if (listening_) Serial.printf("[Camera] Listening for widths on UDP %u\n", port);
+    if (listening_) Serial.printf("[Local] Listening for the other units on UDP %u\n", port);
   }
 
   int size;
@@ -37,9 +37,7 @@ void CameraListener::update(uint16_t port) {
       p.heading = doc["heading"] | 0.0f;
       p.receivedMs = now;
       position_ = p;
-      continue;
-    }
-    if (doc["type"] == "fuel") {
+    } else if (doc["type"] == "fuel") {
       FuelReading f;
       f.ok = doc["ok"] | false;
       f.calibrated = doc["calibrated"] | false;
@@ -48,9 +46,7 @@ void CameraListener::update(uint16_t port) {
       f.low = doc["low"] | false;
       f.receivedMs = now;
       fuel_ = f;
-      continue;
-    }
-    if (doc["type"] == "battery") {
+    } else if (doc["type"] == "battery") {
       BatteryReading b;
       b.ok = doc["ok"] | false;
       b.volts = doc["volts"] | 0.0f;
@@ -61,26 +57,7 @@ void CameraListener::update(uint16_t port) {
       b.low = doc["low"] | false;
       b.receivedMs = now;
       battery_ = b;
-      continue;
     }
-    if (doc["type"] != "width") continue;
-
-    WidthReading r;
-    r.width = doc["width"] | 0.0f;
-    r.wide = doc["wide"] | false;
-    r.distance = doc["distance"] | 6.0f;
-    r.confidence = doc["confidence"] | 0.0f;
-    r.receivedMs = millis();
-
-    last_ = r;
-    lastMs_ = r.receivedMs;
-    fresh_ = true;
+    // anything else is not for this screen
   }
-}
-
-bool CameraListener::take(WidthReading &out) {
-  if (!fresh_) return false;
-  fresh_ = false;
-  out = last_;
-  return true;
 }

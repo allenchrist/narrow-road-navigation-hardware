@@ -62,21 +62,9 @@
 #define HEADING_MIN_CHANGE_DEG 3.0f  // send a heading on its own after a turn
 #define GPS_MAX_AGE_MS 3000          // older positions aren't sent
 
-// ── Camera link ─────────────────────────────────────────────────────────────
-// The camera unit broadcasts road widths on the hotspot to this UDP port
-#define CAMERA_UDP_PORT 4210
-
-// The main unit also broadcasts its position and heading on that port, for
-// the car screen (5 times a second). This is only on the hotspot: what goes
-// to the server doesn't change.
+// ── Car screen link ─────────────────────────────────────────────────────────
+// The main unit broadcasts its position and heading on the hotspot to this
+// UDP port, for the car screen (5 times a second). This is only on the
+// hotspot: what goes to the server doesn't change.
+#define LOCAL_UDP_PORT 4210
 #define POSITION_BROADCAST_MS 200
-
-// ── Finding narrow roads from camera widths ─────────────────────────────────
-// The same rules the server's findNarrowRoads.js tool uses
-#define NARROW_MAX_WIDTH_M 4.0f       // narrow: 4 m or less between the sides
-#define NARROW_MIN_LENGTH_M 25.0f     // along at least 25 m
-#define NARROW_MIN_FRACTION 0.70f     // and 70% of the readings on it
-#define NARROW_END_GAP_M 15.0f        // ended after 15 m of wider road
-#define NARROW_MIN_CONFIDENCE 0.5f    // ignore camera readings below this
-#define NARROW_MAX_GPS_ERROR_M 15.0f  // ignore positions worse than this
-#define SUGGEST_ROADS 1               // 0 to only log what would be sent

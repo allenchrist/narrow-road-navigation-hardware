@@ -3,8 +3,6 @@
 #include <Arduino.h>
 #include <WebSocketsClient.h>
 
-#include "narrow_detector.h"
-
 // One telemetry packet, the same fields the Android app sends
 struct Telemetry {
   double lat, lon;
@@ -23,8 +21,6 @@ struct Telemetry {
 //   3. link this device:   POST /api/auth/device  (moves the account here)
 //   4. connect:            wss://.../vehicle with "Authorization: Bearer"
 //      send {"type":"register","deviceId":...}, then telemetry
-// Narrow-road suggestions go to POST /api/narrow-road-suggestions from a
-// background task, so sending one never pauses the telemetry.
 class ServerLink {
  public:
   void begin(const String &deviceId);
@@ -39,9 +35,6 @@ class ServerLink {
   void sendTelemetry(const Telemetry &t);
   void sendHeading(float heading);
 
-  // Queues a suggestion; false if one is already being sent
-  bool suggestRoad(const RoadSuggestion &road);
-
  private:
   enum class State { WaitWifi, LogIn, LinkDevice, Connecting, Registered, Backoff };
 
@@ -51,8 +44,6 @@ class ServerLink {
   void startWebSocket();
   void onWebSocketEvent(WStype_t type, uint8_t *payload, size_t length);
   void retryLater();
-
-  static void suggestionTask(void *self);
 
   State state_ = State::WaitWifi;
   State afterBackoff_ = State::LogIn;
@@ -67,11 +58,8 @@ class ServerLink {
   bool wsStarted_ = false;
 
   WebSocketsClient ws_;
-
-  String pendingSuggestion_;
-  volatile bool suggestionBusy_ = false;
 };
 
-// Low-level HTTPS helper, shared with the suggestion task
+// Low-level HTTPS helper
 int httpPostJson(const char *path, const String &body, const String &token,
                  String &response, uint32_t timeoutMs);

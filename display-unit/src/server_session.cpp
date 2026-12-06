@@ -6,6 +6,8 @@
 #include <WiFiClientSecure.h>
 #include <esp_heap_caps.h>
 
+#include <utility>
+
 #include "config.h"
 #include "root_ca.h"
 
@@ -15,7 +17,9 @@ constexpr uint32_t kHttpTimeoutMs = 60000;  // Render can take a minute to wake
 constexpr uint32_t kMaxBackoffMs = 60000;
 constexpr uint32_t kIdentifyRetryMs = 5000;
 
-// vehicles:update can be tens of kilobytes, so its JSON lives in PSRAM
+// vehicles:update can be tens of kilobytes. On a board with PSRAM its JSON
+// lives there; this 3.5-inch board has none (psramFound() is false), so the
+// normal heap is used.
 struct PsramAllocator : ArduinoJson::Allocator {
   void *allocate(size_t size) override {
     return heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -144,8 +148,10 @@ void ServerSession::onWebSocketEvent(WStype_t type, uint8_t *payload, size_t len
         case '0': {  // Engine.IO open: join the default namespace with the login
           JsonDocument auth;
           auth["token"] = token_;
+          String authJson;
+          serializeJson(auth, authJson);
           String packet = "40";
-          serializeJson(auth, packet);
+          packet += authJson;  // serializeJson clears a String, so add the "40" after
           ws_.sendTXT(packet);
           break;
         }
@@ -184,6 +190,15 @@ void ServerSession::onWebSocketEvent(WStype_t type, uint8_t *payload, size_t len
 }
 
 void ServerSession::onSocketIoEvent(const char *json, size_t length) {
+  // This board has no PSRAM, so the size of the server's messages matters:
+  // log each new biggest one with the memory left, to see how much room there is
+  static size_t biggest = 0;
+  if (length > biggest) {
+    biggest = length;
+    Serial.printf("[Server] Biggest message so far: %u bytes (free heap %u, largest block %u)\n",
+                  (unsigned)length, ESP.getFreeHeap(), ESP.getMaxAllocHeap());
+  }
+
   JsonDocument doc(jsonAllocator());
   DeserializationError err = deserializeJson(doc, json, length);
   if (err) {
@@ -197,7 +212,7 @@ void ServerSession::onSocketIoEvent(const char *json, size_t length) {
   if (strcmp(event, "vehicles:update") == 0) {
     Fleet fleet;
     if (parseFleet(data["vehicles"], vehicleId_, fleet) && fleet.hasOwn) {
-      fleet_ = fleet;
+      fleet_ = std::move(fleet);  // moved, not copied: road shapes are big
       freshFleet_ = true;
       if (state_ == State::Identifying) setState(State::Live);
       problem_.clear();
@@ -274,6 +289,6 @@ void ServerSession::loop() {
 bool ServerSession::takeFleet(Fleet &out) {
   if (!freshFleet_) return false;
   freshFleet_ = false;
-  out = fleet_;
+  out = std::move(fleet_);
   return true;
 }

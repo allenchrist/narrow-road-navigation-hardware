@@ -2,22 +2,22 @@
 //
 // Does what the website's dashboard does: logs in with the same account as
 // the main unit, receives this car's alert and the vehicles nearby from the
-// server, and shows them on the 5-inch screen.
+// server, and shows them on the 3.5-inch screen.
 //
 // Settings: include/config.h, include/secrets.h, and include/board.h for pins.
 
 #include <Arduino.h>
 
-#include "camera_listener.h"
 #include "config.h"
 #include "display_hw.h"
+#include "local_listener.h"
 #include "server_session.h"
 #include "ui.h"
 
 namespace {
 
 ServerSession session;
-CameraListener camera;
+LocalListener local;
 uint32_t lastStatusMs = 0;
 
 }  // namespace
@@ -26,7 +26,8 @@ void setup() {
   Serial.begin(115200);
   delay(300);
   Serial.println("\nNarrow Road Navigation: display unit");
-  Serial.printf("PSRAM: %s\n", psramFound() ? "found" : "MISSING (check board settings)");
+  // This board has no PSRAM: everything runs in the ESP32's internal RAM
+  Serial.printf("Free heap %u, largest block %u\n", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
 
   if (!displayBegin()) {
     Serial.println("Display failed to start");
@@ -37,25 +38,21 @@ void setup() {
 
 void loop() {
   session.loop();
-  camera.update(CAMERA_UDP_PORT);
+  local.update(LOCAL_UDP_PORT);
 
   Fleet fleet;
   if (session.takeFleet(fleet)) uiShowFleet(fleet);
   uiShowStatus(session.online(), session.problem());
 
-  const WidthReading &w = camera.last();
-  bool fresh = camera.everHeard() && millis() - w.receivedMs < CAMERA_FRESH_MS;
-  uiShowCamera(fresh, w.width, w.wide);
-
   // Straight from the other units on the hotspot
   uint32_t now = millis();
-  const PositionReading &p = camera.position();
+  const PositionReading &p = local.position();
   uiShowLocalHeading(p.receivedMs && now - p.receivedMs < LOCAL_HEADING_FRESH_MS && p.hasHeading,
                      p.heading);
-  const FuelReading &f = camera.fuel();
+  const FuelReading &f = local.fuel();
   uiShowFuel(f.receivedMs && now - f.receivedMs < HEALTH_FRESH_MS, f.ok, f.calibrated, f.percent,
              f.litres, f.low);
-  const BatteryReading &b = camera.battery();
+  const BatteryReading &b = local.battery();
   uiShowBattery(b.receivedMs && now - b.receivedMs < HEALTH_FRESH_MS, b.ok, b.volts, b.amps,
                 b.percent, b.minutesLeft, b.low);
 
@@ -64,9 +61,9 @@ void loop() {
 
   if (millis() - lastStatusMs > 10000) {
     lastStatusMs = millis();
-    Serial.printf("[Status] %s | free heap %u, PSRAM %u\n",
+    Serial.printf("[Status] %s | free heap %u, lowest %u, largest block %u\n",
                   session.problem().empty() ? "showing car" : session.problem().c_str(),
-                  ESP.getFreeHeap(), ESP.getFreePsram());
+                  ESP.getFreeHeap(), ESP.getMinFreeHeap(), ESP.getMaxAllocHeap());
   }
 
   delay(5);

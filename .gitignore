@@ -13,8 +13,3 @@ display-unit/host-tests/preview/out/
 .vscode/
 __pycache__/
 *.pyc
-
-# Camera pictures saved while testing (calibration.json is kept: it belongs to your car)
-road-*.png
-calibration-check.png
-camera-unit/esp32-cam/host-tests/cases/

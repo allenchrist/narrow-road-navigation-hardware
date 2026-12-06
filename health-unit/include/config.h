@@ -27,5 +27,5 @@
 #define BATTERY_LOW_PERCENT 20
 
 // ── Sending ─────────────────────────────────────────────────────────────────
-#define UDP_PORT 4210          // the same port the camera uses
+#define UDP_PORT 4210          // the car screen listens on this port (LOCAL_UDP_PORT in its config.h)
 #define SEND_INTERVAL_MS 1000

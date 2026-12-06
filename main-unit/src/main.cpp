@@ -2,8 +2,8 @@
 //
 // The car's connectivity module, doing what the Android app does: sends the
 // car's position, heading and motion readings to the server about once a
-// second. It also listens for road widths from the camera unit, and sends
-// any narrow road it finds as a suggestion for the admin to review.
+// second. It also broadcasts its position and heading on the hotspot, for the
+// car screen.
 //
 // Settings: include/config.h and include/secrets.h
 // Type help in the serial monitor for the heading commands.
@@ -15,30 +15,17 @@
 
 #include <mutex>
 
-#include "camera_listener.h"
 #include "config.h"
 #include "gps_reader.h"
 #include "heading_math.h"
 #include "imu_reader.h"
-#include "narrow_detector.h"
 #include "server_link.h"
 
 namespace {
 
 GpsReader gps;
 ImuReader imu;
-CameraListener camera;
 ServerLink server;
-NarrowDetector detector([] {
-  NarrowRules r;
-  r.maxWidthM = NARROW_MAX_WIDTH_M;
-  r.minLengthM = NARROW_MIN_LENGTH_M;
-  r.minFraction = NARROW_MIN_FRACTION;
-  r.endGapM = NARROW_END_GAP_M;
-  r.minConfidence = NARROW_MIN_CONFIDENCE;
-  r.maxGpsErrorM = NARROW_MAX_GPS_ERROR_M;
-  return r;
-}());
 
 uint32_t lastTelemetryMs = 0;
 uint32_t lastHeadingMs = 0;
@@ -57,8 +44,6 @@ struct Outbox {
   Telemetry telemetry;
   bool hasHeading = false;
   float heading = 0;
-  bool hasRoad = false;
-  RoadSuggestion road;
 };
 
 std::mutex outboxLock;
@@ -78,9 +63,6 @@ void networkTask(void *) {
     }
     if (o.hasTelemetry) server.sendTelemetry(o.telemetry);
     if (o.hasHeading) server.sendHeading(o.heading);
-    if (o.hasRoad && !server.suggestRoad(o.road)) {
-      Serial.println("[Narrow] Busy or not logged in; not sent");
-    }
     vTaskDelay(pdMS_TO_TICKS(2));
   }
 }
@@ -229,9 +211,6 @@ void sendTelemetry() {
     outbox.telemetry = t;
   }
   lastSentHeading = t.heading;
-
-  detector.onPosition(t.lat, t.lon, t.speed, t.hasBearing ? t.bearing : t.heading,
-                      t.accuracy, millis());
 }
 
 // Position and heading for the car screen, on the hotspot only (the server
@@ -246,7 +225,7 @@ void broadcastPosition() {
            fix ? "true" : "false", fix ? gps.lat() : 0.0, fix ? gps.lon() : 0.0,
            fix ? gps.speedMps() : 0.0f, currentHeading(), hasHeading() ? "true" : "false",
            gps.satellites());
-  localUdp.beginPacket(WiFi.broadcastIP(), CAMERA_UDP_PORT);
+  localUdp.beginPacket(WiFi.broadcastIP(), LOCAL_UDP_PORT);
   localUdp.write(reinterpret_cast<const uint8_t *>(msg), strlen(msg));
   localUdp.endPacket();
 }
@@ -266,11 +245,6 @@ void printStatus() {
   if (gpsCourseInUse()) {
     Serial.printf(" | moving %.0f km/h: using GPS course %.0f", gps.speedMps() * 3.6f,
                   gps.courseDeg());
-  }
-  if (camera.everHeard()) {
-    const WidthReading &w = camera.last();
-    Serial.printf(" | camera: %s%.1f m, %lus ago", w.wide ? ">" : "", w.width,
-                  (millis() - w.receivedMs) / 1000);
   }
   Serial.println();
   if (gps.charsProcessed() < 10 && millis() > 10000) {
@@ -302,7 +276,6 @@ void loop() {
   readSerialCommands();
   gps.update();
   imu.update();
-  camera.update(CAMERA_UDP_PORT);
 
   if (now - lastTelemetryMs >= TELEMETRY_INTERVAL_MS) {
     lastTelemetryMs = now;
@@ -322,22 +295,6 @@ void loop() {
     std::lock_guard<std::mutex> lock(outboxLock);
     outbox.hasHeading = true;
     outbox.heading = lastSentHeading;
-  }
-
-  WidthReading width;
-  if (camera.take(width)) {
-    detector.onWidth(width.width, width.wide, width.distance, width.confidence, now);
-  }
-
-  RoadSuggestion road;
-  if (detector.poll(now, road)) {
-    Serial.printf("[Narrow] Found a narrow road: %.1f m wide along %.0f m\n",
-                  road.medianWidthM, road.lengthM);
-#if SUGGEST_ROADS
-    std::lock_guard<std::mutex> lock(outboxLock);
-    outbox.hasRoad = true;
-    outbox.road = road;
-#endif
   }
 
   if (watching) {

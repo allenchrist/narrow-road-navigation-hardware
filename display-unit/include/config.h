@@ -17,17 +17,13 @@
 #define TIME_ZONE_OFFSET_S (5 * 3600 + 30 * 60)  // India, UTC+5:30
 #define NTP_SERVER "pool.ntp.org"
 
-// ── Camera ──────────────────────────────────────────────────────────────────
-// The screen also shows the camera's road width, from the same broadcasts
-// the main unit hears
-#define CAMERA_UDP_PORT 4210
-#define CAMERA_FRESH_MS 3000
-
-// The main unit's heading and the health unit's readings, on the same port.
-// Older than this and the screen stops showing them.
+// ── Other units on the hotspot ──────────────────────────────────────────────
+// The main unit's heading and the health unit's readings arrive as small UDP
+// broadcasts on this port. Older than the times below and the screen stops
+// showing them.
+#define LOCAL_UDP_PORT 4210
 #define LOCAL_HEADING_FRESH_MS 2000
 #define HEALTH_FRESH_MS 5000
-#define NARROW_MAX_WIDTH_M 4.0f
 
 // ── Map ─────────────────────────────────────────────────────────────────────
 // Pixels per metre: closer in a narrow road or at an alert, where lanes are

@@ -15,8 +15,6 @@ constexpr uint32_t kHttpTimeoutMs = 60000;
 constexpr uint32_t kMaxBackoffMs = 60000;
 constexpr uint32_t kReconnectMs = 5000;
 
-TaskHandle_t suggestionTaskHandle = nullptr;
-
 }  // namespace
 
 int httpPostJson(const char *path, const String &body, const String &token,
@@ -67,9 +65,6 @@ void ServerLink::begin(const String &deviceId) {
   ws_.onEvent([this](WStype_t type, uint8_t *payload, size_t length) {
     onWebSocketEvent(type, payload, length);
   });
-
-  xTaskCreatePinnedToCore(suggestionTask, "suggest", 12288, this, 1,
-                          &suggestionTaskHandle, 0);
 }
 
 void ServerLink::setState(State s) {
@@ -266,48 +261,4 @@ void ServerLink::sendHeading(float heading) {
   char msg[48];
   snprintf(msg, sizeof(msg), "{\"type\":\"heading\",\"heading\":%.1f}", heading);
   ws_.sendTXT(msg);
-}
-
-bool ServerLink::suggestRoad(const RoadSuggestion &road) {
-  if (suggestionBusy_ || token_.length() == 0) return false;
-
-  String body;
-  body.reserve(64 + road.lats.size() * 28);
-  body += "{\"name\":\"Narrow road (car camera)\",\"polygon\":[";
-  char point[48];
-  for (size_t i = 0; i < road.lats.size(); i++) {
-    snprintf(point, sizeof(point), "%s[%.7f,%.7f]", i ? "," : "", road.lats[i],
-             road.lons[i]);
-    body += point;
-  }
-  char reason[160];
-  snprintf(reason, sizeof(reason),
-           "],\"reason\":\"Found by the car camera: about %.1f m wide along %.0f m "
-           "(%.0f%% of readings narrow)\"}",
-           road.medianWidthM, road.lengthM, road.narrowFraction * 100);
-  body += reason;
-
-  pendingSuggestion_ = body;
-  suggestionBusy_ = true;
-  xTaskNotifyGive(suggestionTaskHandle);
-  return true;
-}
-
-void ServerLink::suggestionTask(void *arg) {
-  ServerLink *self = static_cast<ServerLink *>(arg);
-
-  for (;;) {
-    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-
-    String response;
-    int code = httpPostJson("/api/narrow-road-suggestions", self->pendingSuggestion_,
-                            self->token_, response, kHttpTimeoutMs);
-    if (code == 201) {
-      Serial.println("[Server] Narrow road suggested; review it on the admin page");
-    } else {
-      Serial.printf("[Server] Suggestion failed (%d): %s\n", code, response.c_str());
-    }
-    self->pendingSuggestion_ = String();
-    self->suggestionBusy_ = false;
-  }
 }

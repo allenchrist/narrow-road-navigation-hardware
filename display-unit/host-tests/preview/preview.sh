@@ -8,7 +8,7 @@
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 UNIT=$HERE/../..
-LIBS=${LIBS:-$UNIT/.pio/libdeps/esp32-8048s050}
+LIBS=${LIBS:-$UNIT/.pio/libdeps/esp32-e32r35t}
 [ -d "$LIBS/lvgl" ] || { echo "No $LIBS/lvgl: build the display unit in PlatformIO first, or set LIBS"; exit 1; }
 INC="-I$HERE/stubs -I$UNIT/include -I$UNIT/src -I$LIBS/lvgl -I$LIBS/lvgl/src -I$LIBS/ArduinoJson/src -DLV_CONF_INCLUDE_SIMPLE"
 mkdir -p "$HERE/build" "$HERE/out"

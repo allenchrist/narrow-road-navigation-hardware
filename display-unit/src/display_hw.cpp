@@ -1,35 +1,43 @@
 #include "display_hw.h"
 
 #include <Arduino.h>
-#include <Arduino_GFX_Library.h>
 #include <TAMC_GT911.h>
+#include <TFT_eSPI.h>
 #include <Wire.h>
-#include <esp_heap_caps.h>
 #include <lvgl.h>
 
 #include "board.h"
 
 namespace {
 
-Arduino_ESP32RGBPanel *panel = nullptr;
-Arduino_RGB_Display *gfx = nullptr;
+// The display is driven by TFT_eSPI (its settings are the -D lines in
+// platformio.ini). The touch panel is a GT911 on its own I2C pins.
+TFT_eSPI tft;
 TAMC_GT911 touch(TOUCH_SDA, TOUCH_SCL, TOUCH_INT, TOUCH_RST, LCD_WIDTH, LCD_HEIGHT);
 
 lv_disp_draw_buf_t drawBuffer;
 lv_disp_drv_t displayDriver;
 lv_indev_drv_t touchDriver;
 
-// LVGL draws into this strip, then it's copied to the panel's frame buffer
-constexpr int kBufferLines = 40;
+// LVGL draws into this strip, then it's sent to the panel. The board has no
+// PSRAM, so the strip is kept small: 480 x 20 pixels is 19 KB. It's static,
+// so it can't fail to allocate while Wi-Fi is also using memory.
+constexpr int kBufferLines = 20;
+lv_color_t strip[LCD_WIDTH * kBufferLines];
 
 void flush(lv_disp_drv_t *driver, const lv_area_t *area, lv_color_t *pixels) {
   uint32_t w = area->x2 - area->x1 + 1;
   uint32_t h = area->y2 - area->y1 + 1;
-  gfx->draw16bitRGBBitmap(area->x1, area->y1, reinterpret_cast<uint16_t *>(&pixels->full), w, h);
+  tft.startWrite();
+  tft.setAddrWindow(area->x1, area->y1, w, h);
+  // true: swap the bytes of each pixel, as LVGL's RGB565 needs for this panel
+  tft.pushColors(reinterpret_cast<uint16_t *>(&pixels->full), w * h, true);
+  tft.endWrite();
   lv_disp_flush_ready(driver);
 }
 
 void readTouch(lv_indev_drv_t *, lv_indev_data_t *data) {
+  data->state = LV_INDEV_STATE_REL; return;
   touch.read();
   if (touch.isTouched && touch.touches > 0) {
     data->state = LV_INDEV_STATE_PR;
@@ -43,37 +51,23 @@ void readTouch(lv_indev_drv_t *, lv_indev_data_t *data) {
 }  // namespace
 
 bool displayBegin() {
-  panel = new Arduino_ESP32RGBPanel(
-      LCD_DE, LCD_VSYNC, LCD_HSYNC, LCD_PCLK,
-      LCD_R0, LCD_R1, LCD_R2, LCD_R3, LCD_R4,
-      LCD_G0, LCD_G1, LCD_G2, LCD_G3, LCD_G4, LCD_G5,
-      LCD_B0, LCD_B1, LCD_B2, LCD_B3, LCD_B4,
-      LCD_HSYNC_POLARITY, LCD_HSYNC_FRONT_PORCH, LCD_HSYNC_PULSE_WIDTH, LCD_HSYNC_BACK_PORCH,
-      LCD_VSYNC_POLARITY, LCD_VSYNC_FRONT_PORCH, LCD_VSYNC_PULSE_WIDTH, LCD_VSYNC_BACK_PORCH,
-      LCD_PCLK_ACTIVE_NEG, LCD_PCLK_HZ);
-  gfx = new Arduino_RGB_Display(LCD_WIDTH, LCD_HEIGHT, panel, 0, true);
-
-  if (!gfx->begin()) {
-    Serial.println("[Display] Panel didn't start; check board.h");
+  tft.init();
+  tft.setRotation(LCD_ROTATION);
+  if (tft.width() != LCD_WIDTH || tft.height() != LCD_HEIGHT) {
+    Serial.printf("[Display] The picture is %d x %d, not %d x %d; check board.h and the TFT_ lines in platformio.ini\n",
+                  tft.width(), tft.height(), LCD_WIDTH, LCD_HEIGHT);
     return false;
   }
-  gfx->fillScreen(0x0000);
+  tft.fillScreen(TFT_BLACK);
 
   pinMode(LCD_BACKLIGHT, OUTPUT);
   digitalWrite(LCD_BACKLIGHT, HIGH);
 
-  touch.begin();
-  touch.setRotation(TOUCH_ROTATION);
+//  touch.begin();
+//  touch.setRotation(TOUCH_ROTATION);
 
   lv_init();
-
-  size_t pixels = LCD_WIDTH * kBufferLines;
-  auto *buffer = static_cast<lv_color_t *>(
-      heap_caps_malloc(pixels * sizeof(lv_color_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
-  if (!buffer) {
-    buffer = static_cast<lv_color_t *>(ps_malloc(pixels * sizeof(lv_color_t)));
-  }
-  lv_disp_draw_buf_init(&drawBuffer, buffer, nullptr, pixels);
+  lv_disp_draw_buf_init(&drawBuffer, strip, nullptr, LCD_WIDTH * kBufferLines);
 
   lv_disp_drv_init(&displayDriver);
   displayDriver.hor_res = LCD_WIDTH;

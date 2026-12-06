@@ -5,8 +5,7 @@ The car's own hardware for [Narrow Road Navigation](https://github.com/allenchri
 | Today | In hardware | Folder |
 |---|---|---|
 | Android app ([VehicleSensorModule](https://github.com/allenchrist/VehicleSensorModule)) | **Main unit**: ESP32, GPS, compass | `main-unit/` |
-| Web dashboard | **Display unit**: 5-inch ESP32-S3 touch screen | `display-unit/` |
-| (new) | **Camera unit**: measures the road's width | `camera-unit/` |
+| Web dashboard | **Display unit**: 3.5-inch ESP32 touch screen | `display-unit/` |
 | (new) | **Health unit**: fuel level (demo tank) and battery readings, for the car screen only | `health-unit/` |
 
 It talks to the **same server, unchanged**. To the server, the main unit is just another phone, and the screen is just another dashboard. The app and website keep working alongside it.
@@ -14,11 +13,9 @@ It talks to the **same server, unchanged**. To the server, the main unit is just
 ```
                          In the car
   ┌──────────────────────────────────────────────────────────┐
-  │  Camera unit ── road widths (UDP broadcast) ──┐           │
-  │  ESP32-CAM, or webcam / phone + width.py      ▼           │
   │                                         Main unit         │
   │                                   ESP32, GPS, compass     │
-  │  Display unit (5-inch screen)                 │           │
+  │  Display unit (3.5-inch screen)               │           │
   └──────────────┬────────────────────────────────┼───────────┘
                  │            Wi-Fi: phone hotspot │
                  └──────────────┬─────────────────┘
@@ -36,9 +33,7 @@ No wires between the units: they all join the same phone hotspot, and each needs
 |---|---|---|
 | Main unit → server | `POST /api/auth/login`, `POST /api/auth/device` | Logs in, links this device to the account (as the app does) |
 | Main unit → server | WebSocket `/vehicle`, with `Authorization: Bearer` | `register`, then telemetry about once a second and `heading` on turns: the app's exact messages |
-| Main unit → server | `POST /api/narrow-road-suggestions` | A narrow road the camera found, for the admin to review |
 | Display → server | `POST /api/auth/login`, then Socket.IO | `session:identify`, then `session:assigned` and `vehicles:update`: what the website receives |
-| Camera → main unit and display | UDP broadcast, port 4210 | `{"type":"width","width":3.2,"wide":false,"distance":6.0,"confidence":0.8}` |
 | Main unit → display | UDP broadcast, port 4210, 5 times a second | `{"type":"position","fix":true,"lat":..,"lon":..,"speed":..,"heading":186,"hasHeading":true,"sats":8}` |
 | Health unit → display | UDP broadcast, port 4210, once a second | `{"type":"fuel","ok":true,"calibrated":true,"percent":62.0,"litres":3.10,...}` and `{"type":"battery","ok":true,"volts":15.20,"amps":0.420,"percent":71,"minutesLeft":380,...}` |
 
@@ -55,8 +50,7 @@ The main unit and display log in with **the same account**, made in the Android 
 | Heading sensor | **GY-271 compass** (QMC5883L). A BNO085 or BNO055 also works, chosen in `config.h` | Have it | Heading |
 | Breadboard, jumper wires | | Have them | Joining it all up without soldering |
 | Battery | 4 × 3.7 V Li-ion cells | Have them, but see [Power](#power) | Later: power away from USB |
-| Display | 5-inch 800×480 ESP32-S3 board, **ESP32-8048S050** (capacitive touch) | Not bought yet: the website dashboard shows the alerts meanwhile | The car screen |
-| Camera | A phone with **IP Webcam** or **DroidCam**, and a laptop running `width.py`. Or an ESP32-CAM | Using the phone | Road width |
+| Display | 3.5-inch 320×480 ESP32 board (ESP32-WROOM-32E, ST7796 display, XPT2046 resistive touch) | Bought | The car screen |
 | Health unit controller | A second ordinary **ESP32 DevKit** | Have it | Runs the health unit |
 | Fuel sensor | **HC-SR04** ultrasonic (the newer 3.3 V version, with "R4/IIC R8/UART" on the back) | Have it | Distance to the liquid in a demo tank |
 | Battery sensor | **INA219** board (R100 = 0.1 Ω resistor) | Have it | Battery voltage, current and power |
@@ -86,9 +80,7 @@ Keep the compass a hand's width or more from the GPS module and its antenna, the
 
 **Main unit (ESP32-S3 DevKitC-1)**, if you use one instead: pick the `esp32-s3` env in PlatformIO. GPS TX → GPIO 18, GPS RX → GPIO 17, sensor SDA → GPIO 8, SCL → GPIO 9, power from 3V3 and GND as above.
 
-**Display unit.** Nothing to wire: power it through its USB-C port. If yours is a different board, put its pins in `display-unit/include/board.h`; nothing else changes.
-
-**ESP32-CAM.** 5V and GND only. It has no USB port: upload through an ESP32-CAM-MB board (it plugs underneath), or a USB-serial adapter with GPIO 0 joined to GND while it resets.
+**Display unit.** Nothing to wire: power it through its USB-C port. The board's pins are in `display-unit/include/board.h`. The display and the touch controller share one SPI bus. Upload works at 460800 baud; if it fails, hold the **BOOT** button until uploading starts. The screen is a resistive one, so press with a fingertip or a pen, not a light touch.
 
 ## Power
 
@@ -123,7 +115,7 @@ Use one cell, in a proper 18650 holder, rather than loose cells held with tape. 
 
 You need [VS Code](https://code.visualstudio.com) with the **PlatformIO** extension, and the phone hotspot on.
 
-For **each** of `main-unit`, `display-unit` and `camera-unit/esp32-cam`:
+For **each** of `main-unit` and `display-unit`:
 
 1. Copy `include/secrets.example.h` to `include/secrets.h` and fill in the hotspot name and password (and, for the main unit and display, the account's username and password). `secrets.h` is never uploaded to GitHub.
 2. Open the folder in VS Code (File > Open Folder). PlatformIO downloads everything it needs the first time.
@@ -135,7 +127,7 @@ For the main unit, the PlatformIO sidebar shows two boards: **esp32dev** is the 
 
 If Upload says it can't find the board: try another USB cable (many are charge-only), install the USB driver for the chip printed next to the ESP32's USB port (CP2102 or CH340), and if it still waits at `Connecting...`, hold the **BOOT** button until uploading starts.
 
-Everything you might change is in each unit's `include/config.h`: the server address, pins, which heading sensor, timings, and the narrow-road rules. To use a server on your laptop instead of Render, set `SERVER_USE_TLS 0`, `SERVER_HOST` to the laptop's address on the hotspot, and `SERVER_PORT 5000`.
+Everything you might change is in each unit's `include/config.h`: the server address, pins, which heading sensor, timings, and timings. To use a server on your laptop instead of Render, set `SERVER_USE_TLS 0`, `SERVER_HOST` to the laptop's address on the hotspot, and `SERVER_PORT 5000`.
 
 ### What you should see
 
@@ -145,14 +137,12 @@ Everything you might change is in each unit's `include/config.h`: the server add
 [Server] Logged in as allen
 [Server] Device esp32-a1b2c3d4e5f6 linked to allen
 [Server] Registered as VEHICLE_004
-[Status] server: connected VEHICLE_004 | GPS: fix, 9 sats, 51234 chars | IMU: QMC5883L ok, heading 87 (raw 124) | camera: 3.2 m, 0s ago
+[Status] server: connected VEHICLE_004 | GPS: fix, 9 sats, 51234 chars | IMU: QMC5883L ok, heading 87 (raw 124)
 ```
 
 The car appears on the admin page's Live map, like a phone. The NEO-6M needs open sky (outdoors, not by a window) the first time, and can take 2 to 5 minutes to get a fix. Its small LED starts blinking once it has one. `chars` going up means the ESP32 is hearing the GPS, fix or not.
 
-**Display**: "Waiting for the main unit to connect" until the main unit is sending, then the map and alerts. Until the screen is bought, open the website dashboard on the phone or laptop with the same account.
-
-**ESP32-CAM**: it prints its address. Open `http://that-address/` in a browser on the hotspot to see the road width live, and the picture with what it measured marked.
+**Display**: "Waiting for the main unit to connect" until the main unit is sending, then the map and alerts. The first time, run the touch calibration (add `-DTOUCH_CALIBRATE=1` to `build_flags` in `display-unit/platformio.ini`, upload, touch the four arrows, copy the line it prints in the serial monitor over `TOUCH_CAL_DATA` in `board.h`, then remove the flag and upload again).
 
 ### Calibrating the heading
 
@@ -175,54 +165,11 @@ Why calibrate: magnets and steel near the sensor (the GPS, the car body, wires) 
 
 **When moving faster than 7 km/h** (2 m/s, set by `GPS_COURSE_MIN_SPEED_MPS`), the main unit uses the GPS's direction of travel instead, and the status line says `using GPS course`. That is more accurate while driving, because a car's own steel pulls a compass off. The compass covers when the car is stopped or slow, such as waiting at a narrow road's entrance. Without any sensor, it uses only the GPS direction.
 
-## The camera
-
-### How it measures
-
-The camera looks at the road ahead. After calibration, it knows which pixel row shows the ground 5, 6 and 7 m ahead, and how many metres each pixel spans there. On each of those rows it starts at the road straight ahead, scans left and right until the picture stops looking like that road (a wall, kerb or verge), and turns the two edges into metres. The reading is the middle one of the three, smoothed over the last five pictures.
-
-If a scan reaches the edge of the picture without finding a side, the road is wider than the camera sees, and it says "wide": certainly not narrow.
-
-The main unit places each reading on the map a few metres ahead of the car. When readings say 4 m or less along at least 25 m (70% of the readings), the same rules the server's `findNarrowRoads.js` uses, it sends that stretch as a suggestion. The admin approves or rejects it as usual. A road it has already sent isn't sent again.
-
-The screen also shows the latest reading under **Road ahead (camera)**.
-
-### Choosing a camera
-
-| Camera | How | Notes |
-|---|---|---|
-| **ESP32-CAM, measure mode** (default) | Measures on the ESP32-CAM itself | Cheapest, nothing else needed. Simple method, so bright sun and deep shadow can confuse it |
-| **ESP32-CAM, stream mode** | Sends video; `width.py` on a laptop measures | Set `CAMERA_MODE_STREAM` in its `config.h`. Use `--source http://CAMERA:81/stream` |
-| **USB webcam** | `width.py --source 0` on a laptop or Raspberry Pi | Easy to try at home first |
-| **Phone camera** | `width.py` with the phone's video stream | Install **IP Webcam** (Android): `http://PHONE:8080/video`, or **DroidCam** (Android/iPhone): `http://PHONE:4747/video`. The app shows the address |
-
-Whichever you use, it broadcasts the same message, so the main unit and screen don't care which.
-
-`width.py` needs Python 3.10 or newer: `pip install -r camera-unit/python/requirements.txt`. The laptop or Pi must be on the same hotspot.
-
-### Mounting and calibrating
-
-Mount the camera firmly, centred, looking straight ahead and slightly down, so the road 4 to 8 m ahead is in the lower half of the picture. If it moves, calibrate again.
-
-1. On flat ground, put four markers (stones, tape or chalk crosses) at the corners of a rectangle centred on the car's line: **2 m wide, from 4 m to 8 m ahead** of the camera, measured along the ground from directly below it.
-2. Run, from `camera-unit/python`:
-   ```
-   python calibrate.py --source http://CAMERA-ADDRESS/frame.bmp     # ESP32-CAM
-   python calibrate.py --source 0                                    # USB webcam
-   python calibrate.py --source http://PHONE:8080/video              # phone
-   ```
-3. Click the markers in order: near-left, near-right, far-right, far-left. Press Enter.
-4. It saves `calibration.json` (used by `width.py`) and prints a line like `#define CAM_IMAGE_TO_GROUND {...}`. For the ESP32-CAM, paste it over the one in `camera-unit/esp32-cam/include/config.h` and upload again.
-
-Check it: stand in a lane, measure its width with a tape, and compare with the reading. Measuring 10 to 15 real lanes like this gives you an accuracy figure for the project report.
-
-`calibrate.py --help` also shows how to calibrate without a window, or roughly from the camera's height and tilt without markers.
-
 ## The health unit (fuel and battery)
 
 A separate ESP32 that measures a **demo tank's** fuel level and the **battery's** voltage, current and charge, and broadcasts them on the hotspot for the car screen. It never talks to the server.
 
-**Step-by-step beginner guide:** open [docs/health-guide.html](docs/health-guide.html) in a browser (wiring diagram, tick-boxes, the tank and battery setup). The main unit's is [docs/build-guide.html](docs/build-guide.html), and the phone camera's is [docs/camera-guide.html](docs/camera-guide.html).
+**Step-by-step beginner guide:** open [docs/health-guide.html](docs/health-guide.html) in a browser (wiring diagram, tick-boxes, the tank and battery setup). The main unit's is [docs/build-guide.html](docs/build-guide.html).
 
 > **Never put the ultrasonic sensor in a real petrol tank.** It isn't sealed or spark-proof, and petrol vapour is explosive (it also changes the speed of sound, so readings would be wrong). Use a plastic box or bottle of **water** as the demo tank.
 
@@ -294,14 +241,10 @@ On the screen they appear under **Fuel • Battery** in the side panel. The main
 | What | How | Needs |
 |---|---|---|
 | Your server accepts the hardware's messages | `python tools/protocol_check.py --server https://YOUR-SERVER --username you --password ...` | `pip install websocket-client`. Moves that account to a test device |
-| Narrow-road finding (main unit) | `g++ -std=c++17 -Imain-unit/src main-unit/host-tests/test_narrow_detector.cpp main-unit/src/narrow_detector.cpp -o t && ./t` | g++ |
 | Compass calibration and heading corrections (main unit) | `g++ -std=c++17 -Imain-unit/src main-unit/host-tests/test_heading_math.cpp main-unit/src/heading_math.cpp -o h && ./h` | g++ |
 | Fuel and battery arithmetic (health unit) | `g++ -std=c++17 -Ihealth-unit/src health-unit/host-tests/test_health_math.cpp health-unit/src/health_math.cpp -o hm && ./hm` | g++ |
 | The screen reads the server's messages, worded like the website | See the top of `display-unit/host-tests/test_display_logic.cpp` | g++, ArduinoJson (PlatformIO downloads it) |
 | Preview the screen on your laptop | `display-unit/host-tests/preview/preview.sh` | g++, after one PlatformIO build of the display |
-| Camera width on synthetic lanes | `python camera-unit/python/tests/test_width.py` | numpy, opencv-python |
-| ESP32-CAM's C++ gives the same answers as Python | See the top of `camera-unit/esp32-cam/host-tests/test_width_core.cpp` | g++, Python |
-| Try `width.py` on a photo | `python camera-unit/python/width.py --source lane.jpg` | A photo of a lane, after calibrating |
 
 GitHub runs the firmware builds and these tests on every push (`.github/workflows/checks.yml`).
 
@@ -309,26 +252,23 @@ GitHub runs the firmware builds and these tests on every push (`.github/workflow
 
 Checked before this was handed over:
 
-- All three firmwares **compile** for their boards (Arduino core 3.0.7): the main unit for the ordinary ESP32 and the ESP32-S3, with each heading sensor choice; both camera modes.
+- The firmwares **compile** for their boards (Arduino core 3.0.7): the main unit for the ordinary ESP32 and the ESP32-S3, with each heading sensor choice.
 - The compass calibration and the `north` and `reverse` corrections were tested on simulated compass readings (a shifted, squashed circle comes back within a degree; part turns are rejected).
-- `tools/protocol_check.py` passed **15 of 15** against the real server code with a temporary database and `REQUIRE_VEHICLE_TOKEN` on: login, device link, register, telemetry, headings, the Socket.IO session, the road outline reaching the screen, a suggestion, and both refusal messages the firmware looks for.
+- `tools/protocol_check.py` passed all of its checks against the real server code with a temporary database and `REQUIRE_VEHICLE_TOKEN` on: login, device link, register, telemetry, headings, the Socket.IO session, the road outline reaching the screen, and both refusal messages the firmware looks for.
 - The screen's reading of `vehicles:update` was tested on **real messages recorded from the server** while its own simulators drove through 14 of the 15 alerts. Its wording matched what the website's `NarrowRoadAlert` component shows for the same messages, word for word.
-- The camera measured synthetic lanes of 2.5 to 6 m to within 9 cm, and the ESP32-CAM's C++ gives the same answer as Python on every test picture.
 - The screen layouts in `docs/screens/` were drawn by the real screen code from those recorded messages.
 - The health unit **compiles**, and its fuel and battery arithmetic passes 24 laptop tests. The screen's new Fuel • Battery section was drawn by the preview tool and fits on every alert screen, including Mountain Mode. It hasn't run on the real HC-SR04 or INA219 yet.
 
 Not checked, because it needs the physical parts:
 
-- **The display's pins** come from the graphics library's own example for the 4.3-inch ESP32-8048S043, which uses the same pins as the 5-inch board. If the screen stays dark or shows noise, compare `board.h` with the seller's demo code. If taps land in the wrong corner, change `TOUCH_ROTATION`.
+- **The display on the real 3.5-inch board.** The pins in `board.h` come from the seller's pin table for this board, and the screen layout was drawn by the real screen code at 480×320. If the screen stays dark or shows noise, compare `board.h` and the `-DTFT_...` lines in `platformio.ini` with the seller's demo code. If the picture is upside down, change `LCD_ROTATION` between 1 and 3 and calibrate the touch again.
 - The main unit **has run on the real parts** (ESP32 DevKit, NEO-6M, GY-271 with a QMC5883L): Wi-Fi, login, GPS fix, compass calibration and live headings all worked. The QMC5883P and HMC5883L paths of the compass driver follow their datasheets but haven't met a real chip.
 - **The heading's direction** depends on how the sensor is mounted, which is why `north` and `reverse` are setup steps.
-- **Real roads**: lighting, shadows and parked vehicles will make the camera less accurate than on synthetic pictures. Test in real lanes and report the accuracy you measure.
 
 ## Limits
 
 - **The phone hotspot must stay on** while driving. Some phones turn the hotspot off when nothing is using it; turn that setting off.
 - **Same limits as the app**: GPS error, only vehicles using the system count, alerts are advice only. See the main project's README.
-- **Camera**: one camera can't see through parked vehicles or round bends, and a lane edged by open ground rather than walls is harder to measure. On wide roads, a **painted white line** can be taken for the road's side: a 7 m road with a centre line 1 to 1.75 m from the camera read 4.4 to 5.2 m in tests. The 25 m rule and the admin review catch most of these.
 - **The screen's map** draws roads and vehicles on a plain background. There are no street tiles.
 - **No sound**: danger alerts flash their border instead.
 
@@ -336,15 +276,16 @@ Not checked, because it needs the physical parts:
 
 ```
 main-unit/                 ESP32 / ESP32-S3 firmware (PlatformIO)
-  include/config.h         server, pins, heading sensor, narrow-road rules
+  include/config.h         server, pins, heading sensor, timings
   src/compass.cpp          GY-271 driver (QMC5883L, QMC5883P, HMC5883L)
   src/imu_reader.cpp       heading from the chosen sensor; saved corrections
   src/heading_math.cpp     compass calibration and north/reverse arithmetic
-  src/server_link.cpp      login, device link, /vehicle WebSocket, suggestions
-  src/narrow_detector.cpp  camera widths + GPS → narrow-road suggestions
+  src/server_link.cpp      login, device link, /vehicle WebSocket
   host-tests/              tests that run on a laptop
-display-unit/              5-inch screen firmware (PlatformIO, LVGL)
-  include/board.h          the board's pins
+display-unit/              3.5-inch screen firmware (PlatformIO, LVGL, TFT_eSPI)
+  include/board.h          the board's pins and touch calibration
+  src/display_hw.cpp       the panel, the touch controller and LVGL
+  src/local_listener.cpp   position, fuel and battery broadcasts from the other units
   src/server_session.cpp   login and Socket.IO, as the website does
   src/alert_text.cpp       each alert's words, ported from the website
   src/ui.cpp               the screen: map, alert card, side panel
@@ -356,11 +297,8 @@ health-unit/               fuel and battery firmware (PlatformIO)
   src/ina219.cpp           INA219: battery voltage and current
   src/health_math.cpp      fuel %, battery charge and time left
   host-tests/              tests that run on a laptop
-camera-unit/
-  esp32-cam/               ESP32-CAM firmware (PlatformIO)
-  python/                  width.py, calibrate.py for webcams and phones
 tools/protocol_check.py    checks a server accepts the hardware's messages
 docs/screens/              the screen, drawn from recorded server messages
 ```
 
-**Libraries**: ArduinoJson, arduinoWebSockets (LGPL 2.1, local copy in `display-unit/lib`), TinyGPSPlus, Adafruit BNO08x and BNO055, LVGL, GFX Library for Arduino, TAMC_GT911, OpenCV.
+**Libraries**: ArduinoJson, arduinoWebSockets (LGPL 2.1, local copy in `display-unit/lib`), TinyGPSPlus, Adafruit BNO08x and BNO055, LVGL, TFT_eSPI.
