@@ -6,7 +6,7 @@ The car's own hardware for [Narrow Road Navigation](https://github.com/allenchri
 |---|---|---|
 | Android app ([VehicleSensorModule](https://github.com/allenchrist/VehicleSensorModule)) | **Main unit**: ESP32, GPS, compass | `main-unit/` |
 | Web dashboard | **Display unit**: 3.5-inch ESP32 touch screen | `display-unit/` |
-| (new) | **Health unit**: fuel level (demo tank) and battery readings, for the car screen only | `health-unit/` |
+| (new) | **Health unit**: fuel level (water level sensor in a demo tank) and battery readings, for the car screen only | `health-unit/` |
 
 It talks to the **same server, unchanged**. To the server, the main unit is just another phone, and the screen is just another dashboard. The app and website keep working alongside it.
 
@@ -35,7 +35,7 @@ No wires between the units: they all join the same phone hotspot, and each needs
 | Main unit → server | WebSocket `/vehicle`, with `Authorization: Bearer` | `register`, then telemetry about once a second and `heading` on turns: the app's exact messages |
 | Display → server | `POST /api/auth/login`, then Socket.IO | `session:identify`, then `session:assigned` and `vehicles:update`: what the website receives |
 | Main unit → display | UDP broadcast, port 4210, 5 times a second | `{"type":"position","fix":true,"lat":..,"lon":..,"speed":..,"heading":186,"hasHeading":true,"sats":8}` |
-| Health unit → display | UDP broadcast, port 4210, once a second | `{"type":"fuel","ok":true,"calibrated":true,"percent":62.0,"litres":3.10,...}` and `{"type":"battery","ok":true,"volts":15.20,"amps":0.420,"percent":71,"minutesLeft":380,...}` |
+| Health unit → display | UDP broadcast, port 4210, once a second | `{"type":"fuel","ok":true,"calibrated":true,"percent":62.0,"litres":0.62,"mv":1840,...}` and `{"type":"battery","ok":true,"volts":11.84,"amps":0.420,"percent":77,"minutesLeft":330,...}` |
 
 The UDP broadcasts stay on the hotspot. Each unit reads only the `type`s it knows and ignores the rest. **Nothing new goes to the server**: fuel and battery show on the car screen, not the website.
 
@@ -52,8 +52,9 @@ The main unit and display log in with **the same account**, made in the Android 
 | Battery | 4 × 3.7 V Li-ion cells | Have them, but see [Power](#power) | Later: power away from USB |
 | Display | 3.5-inch 320×480 ESP32 board (ESP32-WROOM-32E, ST7796 display, XPT2046 resistive touch) | Bought | The car screen |
 | Health unit controller | A second ordinary **ESP32 DevKit** | Have it | Runs the health unit |
-| Fuel sensor | **HC-SR04** ultrasonic (the newer 3.3 V version, with "R4/IIC R8/UART" on the back) | Have it | Distance to the liquid in a demo tank |
-| Battery sensor | **INA219** board (R100 = 0.1 Ω resistor) | Have it | Battery voltage, current and power |
+| Fuel sensor | **Water level sensor** (red "Water Sensor" strip, pins S + −) | Have it | Fuel level of a demo tank: analog input 1 |
+| Battery voltage sensor | **Voltage sensor** board (0–25 V, 30 kΩ + 7.5 kΩ divider, pins − + S) | Have it | Battery voltage: analog input 2 |
+| Battery current sensor | **INA219** board (R100 = 0.1 Ω resistor) | Have it | Battery current, so the charge and time left can be counted |
 | Buck converter | Adjustable step-down | Have it | Battery down to 5 V for the health unit's ESP32 |
 
 A compass measures only direction, not acceleration or rotation, so those are sent to the server as 0. The server and dashboard don't need them.
@@ -167,42 +168,48 @@ Why calibrate: magnets and steel near the sensor (the GPS, the car body, wires) 
 
 ## The health unit (fuel and battery)
 
-A separate ESP32 that measures a **demo tank's** fuel level and the **battery's** voltage, current and charge, and broadcasts them on the hotspot for the car screen. It never talks to the server.
+A separate ESP32 that measures a **demo tank's** fuel level and the **battery's** voltage, current and charge, and broadcasts them on the hotspot for the car screen. It never talks to the server. Fuel and battery each come from an **analog input**, as in a real car's cluster: a water level sensor for the fuel, and a voltage sensor for the battery. The INA219 adds the current.
 
 **Step-by-step beginner guide:** open [docs/health-guide.html](docs/health-guide.html) in a browser (wiring diagram, tick-boxes, the tank and battery setup). The main unit's is [docs/build-guide.html](docs/build-guide.html).
 
-> **Never put the ultrasonic sensor in a real petrol tank.** It isn't sealed or spark-proof, and petrol vapour is explosive (it also changes the speed of sound, so readings would be wrong). Use a plastic box or bottle of **water** as the demo tank.
+> **Never put the water level sensor in a real petrol tank.** Its stripes carry current in the open and aren't sealed. Petrol doesn't conduct anyway, so it wouldn't read. Use a glass or bottle of **water** as the demo tank.
 
 ### Wiring
 
-Every wire is on the ESP32's right-hand side, as on the main unit.
+The two analog inputs must be **ADC1** pins (GPIO32 to 39), because ADC2 pins stop working while Wi-Fi is on. On the ESP32 DevKit all of those are on the **left-hand side**; the INA219 stays on the right.
 
 | From | To |
 |---|---|
 | ESP32 **3V3** | **+** rail |
 | ESP32 **GND** | **−** rail |
-| HC-SR04 **VCC** / **GND** | + rail / − rail (3.3 V, so its Echo is safe for the ESP32 with no resistors) |
-| HC-SR04 **Trig** | **D5** |
-| HC-SR04 **Echo** | **D18** |
 | INA219 **VCC** / **GND** | + rail / − rail |
 | INA219 **SDA** | **D21** |
 | INA219 **SCL** | **D22** |
+| Water sensor **−** | − rail |
+| Water sensor **+** | **D33** (the ESP32 switches it on for 10 ms per reading, so the stripes don't corrode) |
+| Water sensor **S** | **D34** |
+| Voltage sensor **−** | − rail |
+| Voltage sensor **S** | **D35** |
+| Voltage sensor **+** | nothing: leave it empty |
 
-Mount the HC-SR04 at the top of the tank, pointing **straight down** at the liquid, with its two "eyes" clear of the tank's sides. It can't measure closer than about 2 cm, so leave a gap above the full level.
+Stand the water sensor upright in the tank, stripes down, with its small parts at the top **above** the water. Only the striped part (about 4 cm) measures, so the tank's "empty" to "full" must fit within the stripes.
 
-**The battery side** (when you're ready to connect a battery):
+**The battery side** (when you're ready to connect a battery). Use **3 cells in series** (9.0 V empty, 12.6 V full):
 
 ```
  Battery +  ──►  INA219 Vin+  ── 0.1 Ω ──  INA219 Vin-  ──►  Buck converter IN+
+     │
+     └──►  Voltage sensor VCC (screw)
+ Battery −  ──►  Voltage sensor GND (screw)
  Battery −  ──────────────────────────────────────────────►  Buck converter IN−
                                                          └─►  − rail (ESP32 GND): one shared ground
  Buck converter OUT+ (set to 5.0 V first!) ──► ESP32 VIN,   OUT− ──► ESP32 GND
 ```
 
+- **Not 4 cells in series.** The voltage sensor divides by 5, and the ESP32 reads up to about 2.5 V well, so about 12.5 V is its limit here. 4 cells reach 16.8 V.
 - **Set the buck converter to 5.0 V with a multimeter before connecting it to the ESP32.** Turn its small screw while measuring OUT+ to OUT−. Too high a voltage destroys the ESP32.
-- **Don't connect the buck output to VIN while the ESP32's USB is plugged in.** For testing on USB, leave OUT+ unconnected: the INA219 still reads the battery's voltage.
+- **Don't connect the buck output to VIN while the ESP32's USB is plugged in.** For testing on USB, leave OUT+ unconnected: the sensors still read the battery.
 - **Use a battery holder**, never wires soldered or taped to cells. Cells in series drift apart without a balancing board, so check each cell's voltage now and then, and charge them with a proper Li-ion charger.
-- The INA219 measures up to 26 V and 3.2 A: fine for 1 to 6 cells in series.
 
 ### Setting up
 
@@ -210,19 +217,23 @@ Mount the HC-SR04 at the top of the tank, pointing **straight down** at the liqu
 2. Plug the health unit's ESP32 into the laptop. PlatformIO sidebar → **health-unit** → **esp32dev** → **Upload**, then **Monitor**.
 3. It prints:
    ```
+   [Tank] levels: 0% -, 25% -, 50% -, 75% -, 100% - | not calibrated: type point 0 ... point 100
+   [Battery] 3 cells in series, 3000 mAh, voltage trim 1.000
    [Battery] INA219 ready
    [Wi-Fi] Connected, address 10.40.78.70; sending to the screen on port 4210
-   [Status] fuel: 21.4 cm | battery: no battery (0.00 V) | Wi-Fi: connected
+   [Status] fuel: 4 mV | battery: no battery (0.00 V) | INA219 0.00 V | Wi-Fi: connected
    ```
-4. **Calibrate the tank** (no measuring needed): with the tank **empty**, type `empty` and press Enter. Fill it to your "full" mark, type `full`. Optionally type `litres 2` (how much it holds when full) to see litres too.
-5. **Set the battery**: `cells 4` if the 4 cells are in series (14.8 V), `cells 2` for two in series (7.4 V), `cells 1` for one or all in parallel. `mah 3000` is the capacity of one series string (two strings in parallel: `mah 6000`).
+4. **Calibrate the tank** at 5 levels (no measuring needed): with the tank **empty**, type `point 0`. Pour water to about a quarter of the stripes, wait for it to settle, type `point 25`. Then `point 50`, `point 75`, and `point 100` with the water at the top of the stripes. The sensor's reading isn't a straight line, so more levels make the middle more accurate; `empty` and `full` alone also work. Optionally type `litres 1` (how much it holds when full) to see litres too.
+5. **Set the battery**: it starts at `cells 3`, `mah 3000`. Measure the battery with a multimeter and type what it shows, such as `vcal 12.43`, so the voltage sensor agrees with it. With the INA219 connected, `vcal ina` copies its voltage instead.
 
 | Command | What it does |
 |---|---|
-| `empty` / `full` | Remember the distance with the tank empty / full |
-| `litres 2` | The tank holds 2 litres when full |
-| `cells 4` | Cells in series |
+| `point 0` … `point 100` | Remember the sensor's reading with the tank at 0, 25, 50, 75 or 100 % |
+| `empty` / `full` | The same as `point 0` / `point 100` |
+| `litres 1` | The tank holds 1 litre when full |
+| `cells 3` | Cells in series (1 to 3) |
 | `mah 3000` | Battery capacity |
+| `vcal 12.43` / `vcal ina` | Correct the voltage sensor to a multimeter / to the INA219 |
 | `watch` | Readings 5 times a second; Enter stops |
 | `reset` | Forget all of these |
 
@@ -230,8 +241,8 @@ Everything is saved in the ESP32.
 
 ### How it works it out
 
-- **Fuel**: the HC-SR04 times an echo: distance = time × speed of sound (about 349 m/s at 30 °C) ÷ 2. It takes a reading every 60 ms and uses the middle of the last 7, so a ripple or stray echo doesn't make it jump. **Percent** = how far the surface has risen from the empty distance towards the full distance. Litres = percent × capacity, right for straight-sided tanks.
-- **Battery**: the INA219 measures the voltage, and the current from the tiny voltage across its 0.1 Ω resistor. **Charge %** starts from the voltage per cell (an 18650 is 4.2 V full, 3.0 V empty), then counts the current going out, as phones do, drifting gently back to the voltage figure when the load is light. **Time left** = charge left ÷ current.
+- **Fuel**: twice a second the ESP32 switches the water sensor on for 10 ms, averages 16 readings of its S pin in millivolts, and switches it off. It uses the middle of the last 5 readings, so a ripple doesn't make it jump. **Percent** comes from the saved levels, with a straight line between the two nearest. Litres = percent × capacity, right for straight-sided tanks.
+- **Battery**: the voltage sensor gives a fifth of the battery's voltage to D35; × 5 × the `vcal` trim gives the voltage. The INA219 measures the current, from the tiny voltage across its 0.1 Ω resistor. **Charge %** starts from the voltage per cell (an 18650 is 4.2 V full, 3.0 V empty), then counts the current going out, as phones do, drifting gently back to the voltage figure when the load is light. **Time left** = charge left ÷ current. Without the INA219 it still shows the voltage and charge %, from the voltage alone, but no time left.
 - **Alerts**: fuel below 15% and battery below 20% turn red and say LOW on the screen (`FUEL_LOW_PERCENT`, `BATTERY_LOW_PERCENT` in `config.h`).
 
 On the screen they appear under **Fuel • Battery** in the side panel. The main unit's heading now also reaches the screen straight over the hotspot, so the compass there turns instantly and works without internet.
@@ -257,7 +268,7 @@ Checked before this was handed over:
 - `tools/protocol_check.py` passed all of its checks against the real server code with a temporary database and `REQUIRE_VEHICLE_TOKEN` on: login, device link, register, telemetry, headings, the Socket.IO session, the road outline reaching the screen, and both refusal messages the firmware looks for.
 - The screen's reading of `vehicles:update` was tested on **real messages recorded from the server** while its own simulators drove through 14 of the 15 alerts. Its wording matched what the website's `NarrowRoadAlert` component shows for the same messages, word for word.
 - The screen layouts in `docs/screens/` were drawn by the real screen code from those recorded messages.
-- The health unit **compiles**, and its fuel and battery arithmetic passes 24 laptop tests. The screen's new Fuel • Battery section was drawn by the preview tool and fits on every alert screen, including Mountain Mode. It hasn't run on the real HC-SR04 or INA219 yet.
+- The health unit **compiles**, and its fuel and battery arithmetic passes 40 laptop tests. The screen's new Fuel • Battery section was drawn by the preview tool and fits on every alert screen, including Mountain Mode. It hasn't run on the real water level sensor, voltage sensor or INA219 yet.
 
 Not checked, because it needs the physical parts:
 
@@ -293,8 +304,8 @@ display-unit/              3.5-inch screen firmware (PlatformIO, LVGL, TFT_eSPI)
   host-tests/              tests on recorded server messages; screen preview
 health-unit/               fuel and battery firmware (PlatformIO)
   include/config.h         pins, battery defaults, alert levels
-  src/ultrasonic.cpp       HC-SR04: echo timing, middle of the last 7
-  src/ina219.cpp           INA219: battery voltage and current
+  src/analog_inputs.cpp    water level sensor and voltage sensor: the two analog inputs
+  src/ina219.cpp           INA219: battery current (and voltage, for checking)
   src/health_math.cpp      fuel %, battery charge and time left
   host-tests/              tests that run on a laptop
 tools/protocol_check.py    checks a server accepts the hardware's messages

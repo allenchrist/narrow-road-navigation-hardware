@@ -5,40 +5,49 @@
 
 #include <stdint.h>
 
-// ── Fuel level ──────────────────────────────────────────────────────────────
-
-// Microseconds of ultrasonic echo to centimetres. Sound travels there and
-// back, so the distance is half. Speed of sound: 331.3 + 0.606 x temp m/s.
-float echoToCm(uint32_t echoUs, float airTempC = 25.0f);
-
-// The middle value of n readings (n at most 15): one bad echo can't move it
+// The middle value of n readings (n at most 15): one bad reading can't move it
 float medianOf(const float *values, int n);
 
-// What the sensor measures with the tank empty and with it full. Set by the
-// "empty" and "full" commands, so the tank never has to be measured by hand.
-struct TankCalibration {
-  float emptyCm = 0;  // sensor to the bottom (empty tank)
-  float fullCm = 0;   // sensor to the surface when full
-  float litres = 0;   // capacity when full; 0 if not set
+// ── Fuel level ──────────────────────────────────────────────────────────────
 
-  bool valid() const { return emptyCm - fullCm >= 2.0f; }
+// The water level sensor gives more millivolts the deeper it is in water, but
+// not in a straight line. So it's calibrated at up to 5 levels: 0, 25, 50, 75
+// and 100 %, saved by the "point" commands ("empty" and "full" are point 0
+// and point 100). Between two saved levels the percent is a straight line.
+struct FuelCurve {
+  static constexpr int kPoints = 5;  // 0, 25, 50, 75, 100 %
+
+  float mv[kPoints] = {-1, -1, -1, -1, -1};  // millivolts at each level; -1 = not saved
+  float litres = 0;                          // capacity when full; 0 if not set
+
+  // Needs 0 % and 100 %, full at least 100 mV above empty, and every saved
+  // level higher than the one below it
+  bool valid() const;
 };
 
-// 0 to 100. Straight-sided tanks (a box, a bottle standing up) are linear.
-// Returns -1 if the tank hasn't been calibrated.
-float fuelPercent(const TankCalibration &tank, float distanceCm);
+// The slot for 0, 25, 50, 75 or 100 percent, or -1 for any other number
+int fuelPointIndex(int percent);
+
+// 0 to 100 from the sensor's millivolts, or -1 if not calibrated
+float fuelPercent(const FuelCurve &curve, float millivolts);
 
 // Litres left, or -1 if the capacity isn't set
-float fuelLitres(const TankCalibration &tank, float percent);
+float fuelLitres(const FuelCurve &curve, float percent);
 
 // ── Battery ─────────────────────────────────────────────────────────────────
+
+// The battery's voltage from the voltage sensor: the millivolts on the
+// ESP32 pin x the divider's ratio x a small trim (set by the vcal command
+// against a multimeter or the INA219; 1.0 until then)
+float batteryVoltsFromPin(float pinMillivolts, float ratio, float trim);
 
 // Charge of one 18650 cell from its voltage at rest, 0 to 100
 float cellPercentFromVoltage(float cellVolts);
 
 // Keeps the battery's charge: starts from the voltage, then counts the
 // current going out (the way phones do), and drifts back towards the
-// voltage estimate while the load is light, so it doesn't wander.
+// voltage estimate while the load is light, so it doesn't wander. With no
+// current reading (INA219 missing) pass 0 mA: it then follows the voltage.
 class BatteryGauge {
  public:
   void configure(int cellsInSeries, float capacityMah);
@@ -54,7 +63,7 @@ class BatteryGauge {
   float capacityMah() const { return capacityMah_; }
 
  private:
-  int cells_ = 4;
+  int cells_ = 3;
   float capacityMah_ = 3000;
   bool started_ = false;
   float percent_ = 0;

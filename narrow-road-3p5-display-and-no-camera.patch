@@ -1,0 +1,3261 @@
+diff --git a/.github/workflows/checks.yml b/.github/workflows/checks.yml
+index f366fec..714f179 100644
+--- a/.github/workflows/checks.yml
++++ b/.github/workflows/checks.yml
+@@ -17,7 +17,7 @@ jobs:
+       - run: pip install platformio
+       - name: Use the example secrets
+         run: |
+-          for unit in main-unit display-unit camera-unit/esp32-cam health-unit; do
++          for unit in main-unit display-unit health-unit; do
+             cp $unit/include/secrets.example.h $unit/include/secrets.h
+           done
+       - run: pio run -d main-unit -e esp32dev -e esp32-s3
+@@ -29,33 +29,15 @@ jobs:
+             git checkout main-unit/include/config.h
+           done
+       - run: pio run -d display-unit
+-      - run: pio run -d camera-unit/esp32-cam
+       - run: pio run -d health-unit
+ 
+       - name: Logic tests on the runner
+         run: |
+-          g++ -std=c++17 -Wall -Imain-unit/src main-unit/host-tests/test_narrow_detector.cpp \
+-            main-unit/src/narrow_detector.cpp -o narrow && ./narrow
+           g++ -std=c++17 -Wall -Imain-unit/src main-unit/host-tests/test_heading_math.cpp \
+             main-unit/src/heading_math.cpp -o heading && ./heading
+           g++ -std=c++17 -Wall -Ihealth-unit/src health-unit/host-tests/test_health_math.cpp \
+             health-unit/src/health_math.cpp -o health && ./health
+           g++ -std=c++17 -Wall -Idisplay-unit/src \
+-            -Idisplay-unit/.pio/libdeps/esp32-8048s050/ArduinoJson/src \
++            -Idisplay-unit/.pio/libdeps/esp32-e32r35t/ArduinoJson/src \
+             display-unit/host-tests/test_display_logic.cpp display-unit/src/fleet.cpp \
+             display-unit/src/alert_text.cpp -o display && ./display display-unit/host-tests/fixtures
+-
+-  camera:
+-    runs-on: ubuntu-latest
+-    steps:
+-      - uses: actions/checkout@v4
+-      - uses: actions/setup-python@v5
+-        with:
+-          python-version: "3.12"
+-      - run: pip install numpy opencv-python-headless
+-      - run: python camera-unit/python/tests/test_width.py
+-      - name: The ESP32-CAM's C++ gives the same widths as Python
+-        run: |
+-          python camera-unit/python/tests/export_cases.py cases
+-          g++ -std=c++17 -Wall -Icamera-unit/esp32-cam/src camera-unit/esp32-cam/host-tests/test_width_core.cpp \
+-            camera-unit/esp32-cam/src/width_core.cpp -o width && ./width cases
+diff --git a/.gitignore b/.gitignore
+index 761d76e..e705106 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -13,8 +13,3 @@ display-unit/host-tests/preview/out/
+ .vscode/
+ __pycache__/
+ *.pyc
+-
+-# Camera pictures saved while testing (calibration.json is kept: it belongs to your car)
+-road-*.png
+-calibration-check.png
+-camera-unit/esp32-cam/host-tests/cases/
+diff --git a/README.md b/README.md
+index 8ecb596..a7685b4 100644
+--- a/README.md
++++ b/README.md
+@@ -5,8 +5,7 @@ The car's own hardware for [Narrow Road Navigation](https://github.com/allenchri
+ | Today | In hardware | Folder |
+ |---|---|---|
+ | Android app ([VehicleSensorModule](https://github.com/allenchrist/VehicleSensorModule)) | **Main unit**: ESP32, GPS, compass | `main-unit/` |
+-| Web dashboard | **Display unit**: 5-inch ESP32-S3 touch screen | `display-unit/` |
+-| (new) | **Camera unit**: measures the road's width | `camera-unit/` |
++| Web dashboard | **Display unit**: 3.5-inch ESP32 touch screen | `display-unit/` |
+ | (new) | **Health unit**: fuel level (demo tank) and battery readings, for the car screen only | `health-unit/` |
+ 
+ It talks to the **same server, unchanged**. To the server, the main unit is just another phone, and the screen is just another dashboard. The app and website keep working alongside it.
+@@ -14,11 +13,9 @@ It talks to the **same server, unchanged**. To the server, the main unit is just
+ ```
+                          In the car
+   ┌──────────────────────────────────────────────────────────┐
+-  │  Camera unit ── road widths (UDP broadcast) ──┐           │
+-  │  ESP32-CAM, or webcam / phone + width.py      ▼           │
+   │                                         Main unit         │
+   │                                   ESP32, GPS, compass     │
+-  │  Display unit (5-inch screen)                 │           │
++  │  Display unit (3.5-inch screen)               │           │
+   └──────────────┬────────────────────────────────┼───────────┘
+                  │            Wi-Fi: phone hotspot │
+                  └──────────────┬─────────────────┘
+@@ -36,9 +33,7 @@ No wires between the units: they all join the same phone hotspot, and each needs
+ |---|---|---|
+ | Main unit → server | `POST /api/auth/login`, `POST /api/auth/device` | Logs in, links this device to the account (as the app does) |
+ | Main unit → server | WebSocket `/vehicle`, with `Authorization: Bearer` | `register`, then telemetry about once a second and `heading` on turns: the app's exact messages |
+-| Main unit → server | `POST /api/narrow-road-suggestions` | A narrow road the camera found, for the admin to review |
+ | Display → server | `POST /api/auth/login`, then Socket.IO | `session:identify`, then `session:assigned` and `vehicles:update`: what the website receives |
+-| Camera → main unit and display | UDP broadcast, port 4210 | `{"type":"width","width":3.2,"wide":false,"distance":6.0,"confidence":0.8}` |
+ | Main unit → display | UDP broadcast, port 4210, 5 times a second | `{"type":"position","fix":true,"lat":..,"lon":..,"speed":..,"heading":186,"hasHeading":true,"sats":8}` |
+ | Health unit → display | UDP broadcast, port 4210, once a second | `{"type":"fuel","ok":true,"calibrated":true,"percent":62.0,"litres":3.10,...}` and `{"type":"battery","ok":true,"volts":15.20,"amps":0.420,"percent":71,"minutesLeft":380,...}` |
+ 
+@@ -55,8 +50,7 @@ The main unit and display log in with **the same account**, made in the Android
+ | Heading sensor | **GY-271 compass** (QMC5883L). A BNO085 or BNO055 also works, chosen in `config.h` | Have it | Heading |
+ | Breadboard, jumper wires | | Have them | Joining it all up without soldering |
+ | Battery | 4 × 3.7 V Li-ion cells | Have them, but see [Power](#power) | Later: power away from USB |
+-| Display | 5-inch 800×480 ESP32-S3 board, **ESP32-8048S050** (capacitive touch) | Not bought yet: the website dashboard shows the alerts meanwhile | The car screen |
+-| Camera | A phone with **IP Webcam** or **DroidCam**, and a laptop running `width.py`. Or an ESP32-CAM | Using the phone | Road width |
++| Display | 3.5-inch 320×480 ESP32 board (ESP32-WROOM-32E, ST7796 display, XPT2046 resistive touch) | Bought | The car screen |
+ | Health unit controller | A second ordinary **ESP32 DevKit** | Have it | Runs the health unit |
+ | Fuel sensor | **HC-SR04** ultrasonic (the newer 3.3 V version, with "R4/IIC R8/UART" on the back) | Have it | Distance to the liquid in a demo tank |
+ | Battery sensor | **INA219** board (R100 = 0.1 Ω resistor) | Have it | Battery voltage, current and power |
+@@ -86,9 +80,7 @@ Keep the compass a hand's width or more from the GPS module and its antenna, the
+ 
+ **Main unit (ESP32-S3 DevKitC-1)**, if you use one instead: pick the `esp32-s3` env in PlatformIO. GPS TX → GPIO 18, GPS RX → GPIO 17, sensor SDA → GPIO 8, SCL → GPIO 9, power from 3V3 and GND as above.
+ 
+-**Display unit.** Nothing to wire: power it through its USB-C port. If yours is a different board, put its pins in `display-unit/include/board.h`; nothing else changes.
+-
+-**ESP32-CAM.** 5V and GND only. It has no USB port: upload through an ESP32-CAM-MB board (it plugs underneath), or a USB-serial adapter with GPIO 0 joined to GND while it resets.
++**Display unit.** Nothing to wire: power it through its USB-C port. The board's pins are in `display-unit/include/board.h`. The display and the touch controller share one SPI bus. Upload works at 460800 baud; if it fails, hold the **BOOT** button until uploading starts. The screen is a resistive one, so press with a fingertip or a pen, not a light touch.
+ 
+ ## Power
+ 
+@@ -123,7 +115,7 @@ Use one cell, in a proper 18650 holder, rather than loose cells held with tape.
+ 
+ You need [VS Code](https://code.visualstudio.com) with the **PlatformIO** extension, and the phone hotspot on.
+ 
+-For **each** of `main-unit`, `display-unit` and `camera-unit/esp32-cam`:
++For **each** of `main-unit` and `display-unit`:
+ 
+ 1. Copy `include/secrets.example.h` to `include/secrets.h` and fill in the hotspot name and password (and, for the main unit and display, the account's username and password). `secrets.h` is never uploaded to GitHub.
+ 2. Open the folder in VS Code (File > Open Folder). PlatformIO downloads everything it needs the first time.
+@@ -135,7 +127,7 @@ For the main unit, the PlatformIO sidebar shows two boards: **esp32dev** is the
+ 
+ If Upload says it can't find the board: try another USB cable (many are charge-only), install the USB driver for the chip printed next to the ESP32's USB port (CP2102 or CH340), and if it still waits at `Connecting...`, hold the **BOOT** button until uploading starts.
+ 
+-Everything you might change is in each unit's `include/config.h`: the server address, pins, which heading sensor, timings, and the narrow-road rules. To use a server on your laptop instead of Render, set `SERVER_USE_TLS 0`, `SERVER_HOST` to the laptop's address on the hotspot, and `SERVER_PORT 5000`.
++Everything you might change is in each unit's `include/config.h`: the server address, pins, which heading sensor, timings, and timings. To use a server on your laptop instead of Render, set `SERVER_USE_TLS 0`, `SERVER_HOST` to the laptop's address on the hotspot, and `SERVER_PORT 5000`.
+ 
+ ### What you should see
+ 
+@@ -145,14 +137,12 @@ Everything you might change is in each unit's `include/config.h`: the server add
+ [Server] Logged in as allen
+ [Server] Device esp32-a1b2c3d4e5f6 linked to allen
+ [Server] Registered as VEHICLE_004
+-[Status] server: connected VEHICLE_004 | GPS: fix, 9 sats, 51234 chars | IMU: QMC5883L ok, heading 87 (raw 124) | camera: 3.2 m, 0s ago
++[Status] server: connected VEHICLE_004 | GPS: fix, 9 sats, 51234 chars | IMU: QMC5883L ok, heading 87 (raw 124)
+ ```
+ 
+ The car appears on the admin page's Live map, like a phone. The NEO-6M needs open sky (outdoors, not by a window) the first time, and can take 2 to 5 minutes to get a fix. Its small LED starts blinking once it has one. `chars` going up means the ESP32 is hearing the GPS, fix or not.
+ 
+-**Display**: "Waiting for the main unit to connect" until the main unit is sending, then the map and alerts. Until the screen is bought, open the website dashboard on the phone or laptop with the same account.
+-
+-**ESP32-CAM**: it prints its address. Open `http://that-address/` in a browser on the hotspot to see the road width live, and the picture with what it measured marked.
++**Display**: "Waiting for the main unit to connect" until the main unit is sending, then the map and alerts. The first time, run the touch calibration (add `-DTOUCH_CALIBRATE=1` to `build_flags` in `display-unit/platformio.ini`, upload, touch the four arrows, copy the line it prints in the serial monitor over `TOUCH_CAL_DATA` in `board.h`, then remove the flag and upload again).
+ 
+ ### Calibrating the heading
+ 
+@@ -175,54 +165,11 @@ Why calibrate: magnets and steel near the sensor (the GPS, the car body, wires)
+ 
+ **When moving faster than 7 km/h** (2 m/s, set by `GPS_COURSE_MIN_SPEED_MPS`), the main unit uses the GPS's direction of travel instead, and the status line says `using GPS course`. That is more accurate while driving, because a car's own steel pulls a compass off. The compass covers when the car is stopped or slow, such as waiting at a narrow road's entrance. Without any sensor, it uses only the GPS direction.
+ 
+-## The camera
+-
+-### How it measures
+-
+-The camera looks at the road ahead. After calibration, it knows which pixel row shows the ground 5, 6 and 7 m ahead, and how many metres each pixel spans there. On each of those rows it starts at the road straight ahead, scans left and right until the picture stops looking like that road (a wall, kerb or verge), and turns the two edges into metres. The reading is the middle one of the three, smoothed over the last five pictures.
+-
+-If a scan reaches the edge of the picture without finding a side, the road is wider than the camera sees, and it says "wide": certainly not narrow.
+-
+-The main unit places each reading on the map a few metres ahead of the car. When readings say 4 m or less along at least 25 m (70% of the readings), the same rules the server's `findNarrowRoads.js` uses, it sends that stretch as a suggestion. The admin approves or rejects it as usual. A road it has already sent isn't sent again.
+-
+-The screen also shows the latest reading under **Road ahead (camera)**.
+-
+-### Choosing a camera
+-
+-| Camera | How | Notes |
+-|---|---|---|
+-| **ESP32-CAM, measure mode** (default) | Measures on the ESP32-CAM itself | Cheapest, nothing else needed. Simple method, so bright sun and deep shadow can confuse it |
+-| **ESP32-CAM, stream mode** | Sends video; `width.py` on a laptop measures | Set `CAMERA_MODE_STREAM` in its `config.h`. Use `--source http://CAMERA:81/stream` |
+-| **USB webcam** | `width.py --source 0` on a laptop or Raspberry Pi | Easy to try at home first |
+-| **Phone camera** | `width.py` with the phone's video stream | Install **IP Webcam** (Android): `http://PHONE:8080/video`, or **DroidCam** (Android/iPhone): `http://PHONE:4747/video`. The app shows the address |
+-
+-Whichever you use, it broadcasts the same message, so the main unit and screen don't care which.
+-
+-`width.py` needs Python 3.10 or newer: `pip install -r camera-unit/python/requirements.txt`. The laptop or Pi must be on the same hotspot.
+-
+-### Mounting and calibrating
+-
+-Mount the camera firmly, centred, looking straight ahead and slightly down, so the road 4 to 8 m ahead is in the lower half of the picture. If it moves, calibrate again.
+-
+-1. On flat ground, put four markers (stones, tape or chalk crosses) at the corners of a rectangle centred on the car's line: **2 m wide, from 4 m to 8 m ahead** of the camera, measured along the ground from directly below it.
+-2. Run, from `camera-unit/python`:
+-   ```
+-   python calibrate.py --source http://CAMERA-ADDRESS/frame.bmp     # ESP32-CAM
+-   python calibrate.py --source 0                                    # USB webcam
+-   python calibrate.py --source http://PHONE:8080/video              # phone
+-   ```
+-3. Click the markers in order: near-left, near-right, far-right, far-left. Press Enter.
+-4. It saves `calibration.json` (used by `width.py`) and prints a line like `#define CAM_IMAGE_TO_GROUND {...}`. For the ESP32-CAM, paste it over the one in `camera-unit/esp32-cam/include/config.h` and upload again.
+-
+-Check it: stand in a lane, measure its width with a tape, and compare with the reading. Measuring 10 to 15 real lanes like this gives you an accuracy figure for the project report.
+-
+-`calibrate.py --help` also shows how to calibrate without a window, or roughly from the camera's height and tilt without markers.
+-
+ ## The health unit (fuel and battery)
+ 
+ A separate ESP32 that measures a **demo tank's** fuel level and the **battery's** voltage, current and charge, and broadcasts them on the hotspot for the car screen. It never talks to the server.
+ 
+-**Step-by-step beginner guide:** open [docs/health-guide.html](docs/health-guide.html) in a browser (wiring diagram, tick-boxes, the tank and battery setup). The main unit's is [docs/build-guide.html](docs/build-guide.html), and the phone camera's is [docs/camera-guide.html](docs/camera-guide.html).
++**Step-by-step beginner guide:** open [docs/health-guide.html](docs/health-guide.html) in a browser (wiring diagram, tick-boxes, the tank and battery setup). The main unit's is [docs/build-guide.html](docs/build-guide.html).
+ 
+ > **Never put the ultrasonic sensor in a real petrol tank.** It isn't sealed or spark-proof, and petrol vapour is explosive (it also changes the speed of sound, so readings would be wrong). Use a plastic box or bottle of **water** as the demo tank.
+ 
+@@ -294,14 +241,10 @@ On the screen they appear under **Fuel • Battery** in the side panel. The main
+ | What | How | Needs |
+ |---|---|---|
+ | Your server accepts the hardware's messages | `python tools/protocol_check.py --server https://YOUR-SERVER --username you --password ...` | `pip install websocket-client`. Moves that account to a test device |
+-| Narrow-road finding (main unit) | `g++ -std=c++17 -Imain-unit/src main-unit/host-tests/test_narrow_detector.cpp main-unit/src/narrow_detector.cpp -o t && ./t` | g++ |
+ | Compass calibration and heading corrections (main unit) | `g++ -std=c++17 -Imain-unit/src main-unit/host-tests/test_heading_math.cpp main-unit/src/heading_math.cpp -o h && ./h` | g++ |
+ | Fuel and battery arithmetic (health unit) | `g++ -std=c++17 -Ihealth-unit/src health-unit/host-tests/test_health_math.cpp health-unit/src/health_math.cpp -o hm && ./hm` | g++ |
+ | The screen reads the server's messages, worded like the website | See the top of `display-unit/host-tests/test_display_logic.cpp` | g++, ArduinoJson (PlatformIO downloads it) |
+ | Preview the screen on your laptop | `display-unit/host-tests/preview/preview.sh` | g++, after one PlatformIO build of the display |
+-| Camera width on synthetic lanes | `python camera-unit/python/tests/test_width.py` | numpy, opencv-python |
+-| ESP32-CAM's C++ gives the same answers as Python | See the top of `camera-unit/esp32-cam/host-tests/test_width_core.cpp` | g++, Python |
+-| Try `width.py` on a photo | `python camera-unit/python/width.py --source lane.jpg` | A photo of a lane, after calibrating |
+ 
+ GitHub runs the firmware builds and these tests on every push (`.github/workflows/checks.yml`).
+ 
+@@ -309,26 +252,23 @@ GitHub runs the firmware builds and these tests on every push (`.github/workflow
+ 
+ Checked before this was handed over:
+ 
+-- All three firmwares **compile** for their boards (Arduino core 3.0.7): the main unit for the ordinary ESP32 and the ESP32-S3, with each heading sensor choice; both camera modes.
++- The firmwares **compile** for their boards (Arduino core 3.0.7): the main unit for the ordinary ESP32 and the ESP32-S3, with each heading sensor choice.
+ - The compass calibration and the `north` and `reverse` corrections were tested on simulated compass readings (a shifted, squashed circle comes back within a degree; part turns are rejected).
+-- `tools/protocol_check.py` passed **15 of 15** against the real server code with a temporary database and `REQUIRE_VEHICLE_TOKEN` on: login, device link, register, telemetry, headings, the Socket.IO session, the road outline reaching the screen, a suggestion, and both refusal messages the firmware looks for.
++- `tools/protocol_check.py` passed all of its checks against the real server code with a temporary database and `REQUIRE_VEHICLE_TOKEN` on: login, device link, register, telemetry, headings, the Socket.IO session, the road outline reaching the screen, and both refusal messages the firmware looks for.
+ - The screen's reading of `vehicles:update` was tested on **real messages recorded from the server** while its own simulators drove through 14 of the 15 alerts. Its wording matched what the website's `NarrowRoadAlert` component shows for the same messages, word for word.
+-- The camera measured synthetic lanes of 2.5 to 6 m to within 9 cm, and the ESP32-CAM's C++ gives the same answer as Python on every test picture.
+ - The screen layouts in `docs/screens/` were drawn by the real screen code from those recorded messages.
+ - The health unit **compiles**, and its fuel and battery arithmetic passes 24 laptop tests. The screen's new Fuel • Battery section was drawn by the preview tool and fits on every alert screen, including Mountain Mode. It hasn't run on the real HC-SR04 or INA219 yet.
+ 
+ Not checked, because it needs the physical parts:
+ 
+-- **The display's pins** come from the graphics library's own example for the 4.3-inch ESP32-8048S043, which uses the same pins as the 5-inch board. If the screen stays dark or shows noise, compare `board.h` with the seller's demo code. If taps land in the wrong corner, change `TOUCH_ROTATION`.
++- **The display on the real 3.5-inch board.** The pins in `board.h` come from the seller's pin table for this board, and the screen layout was drawn by the real screen code at 480×320. If the screen stays dark or shows noise, compare `board.h` and the `-DTFT_...` lines in `platformio.ini` with the seller's demo code. If the picture is upside down, change `LCD_ROTATION` between 1 and 3 and calibrate the touch again.
+ - The main unit **has run on the real parts** (ESP32 DevKit, NEO-6M, GY-271 with a QMC5883L): Wi-Fi, login, GPS fix, compass calibration and live headings all worked. The QMC5883P and HMC5883L paths of the compass driver follow their datasheets but haven't met a real chip.
+ - **The heading's direction** depends on how the sensor is mounted, which is why `north` and `reverse` are setup steps.
+-- **Real roads**: lighting, shadows and parked vehicles will make the camera less accurate than on synthetic pictures. Test in real lanes and report the accuracy you measure.
+ 
+ ## Limits
+ 
+ - **The phone hotspot must stay on** while driving. Some phones turn the hotspot off when nothing is using it; turn that setting off.
+ - **Same limits as the app**: GPS error, only vehicles using the system count, alerts are advice only. See the main project's README.
+-- **Camera**: one camera can't see through parked vehicles or round bends, and a lane edged by open ground rather than walls is harder to measure. On wide roads, a **painted white line** can be taken for the road's side: a 7 m road with a centre line 1 to 1.75 m from the camera read 4.4 to 5.2 m in tests. The 25 m rule and the admin review catch most of these.
+ - **The screen's map** draws roads and vehicles on a plain background. There are no street tiles.
+ - **No sound**: danger alerts flash their border instead.
+ 
+@@ -336,15 +276,16 @@ Not checked, because it needs the physical parts:
+ 
+ ```
+ main-unit/                 ESP32 / ESP32-S3 firmware (PlatformIO)
+-  include/config.h         server, pins, heading sensor, narrow-road rules
++  include/config.h         server, pins, heading sensor, timings
+   src/compass.cpp          GY-271 driver (QMC5883L, QMC5883P, HMC5883L)
+   src/imu_reader.cpp       heading from the chosen sensor; saved corrections
+   src/heading_math.cpp     compass calibration and north/reverse arithmetic
+-  src/server_link.cpp      login, device link, /vehicle WebSocket, suggestions
+-  src/narrow_detector.cpp  camera widths + GPS → narrow-road suggestions
++  src/server_link.cpp      login, device link, /vehicle WebSocket
+   host-tests/              tests that run on a laptop
+-display-unit/              5-inch screen firmware (PlatformIO, LVGL)
+-  include/board.h          the board's pins
++display-unit/              3.5-inch screen firmware (PlatformIO, LVGL, TFT_eSPI)
++  include/board.h          the board's pins and touch calibration
++  src/display_hw.cpp       the panel, the touch controller and LVGL
++  src/local_listener.cpp   position, fuel and battery broadcasts from the other units
+   src/server_session.cpp   login and Socket.IO, as the website does
+   src/alert_text.cpp       each alert's words, ported from the website
+   src/ui.cpp               the screen: map, alert card, side panel
+@@ -356,11 +297,8 @@ health-unit/               fuel and battery firmware (PlatformIO)
+   src/ina219.cpp           INA219: battery voltage and current
+   src/health_math.cpp      fuel %, battery charge and time left
+   host-tests/              tests that run on a laptop
+-camera-unit/
+-  esp32-cam/               ESP32-CAM firmware (PlatformIO)
+-  python/                  width.py, calibrate.py for webcams and phones
+ tools/protocol_check.py    checks a server accepts the hardware's messages
+ docs/screens/              the screen, drawn from recorded server messages
+ ```
+ 
+-**Libraries**: ArduinoJson, arduinoWebSockets (LGPL 2.1, local copy in `display-unit/lib`), TinyGPSPlus, Adafruit BNO08x and BNO055, LVGL, GFX Library for Arduino, TAMC_GT911, OpenCV.
++**Libraries**: ArduinoJson, arduinoWebSockets (LGPL 2.1, local copy in `display-unit/lib`), TinyGPSPlus, Adafruit BNO08x and BNO055, LVGL, TFT_eSPI.
+diff --git a/display-unit/host-tests/preview/preview.sh b/display-unit/host-tests/preview/preview.sh
+index df3d3b2..f933328 100644
+--- a/display-unit/host-tests/preview/preview.sh
++++ b/display-unit/host-tests/preview/preview.sh
+@@ -8,7 +8,7 @@
+ set -e
+ HERE=$(cd "$(dirname "$0")" && pwd)
+ UNIT=$HERE/../..
+-LIBS=${LIBS:-$UNIT/.pio/libdeps/esp32-8048s050}
++LIBS=${LIBS:-$UNIT/.pio/libdeps/esp32-e32r35t}
+ [ -d "$LIBS/lvgl" ] || { echo "No $LIBS/lvgl: build the display unit in PlatformIO first, or set LIBS"; exit 1; }
+ INC="-I$HERE/stubs -I$UNIT/include -I$UNIT/src -I$LIBS/lvgl -I$LIBS/lvgl/src -I$LIBS/ArduinoJson/src -DLV_CONF_INCLUDE_SIMPLE"
+ mkdir -p "$HERE/build" "$HERE/out"
+diff --git a/display-unit/host-tests/preview/render.cpp b/display-unit/host-tests/preview/render.cpp
+index ba83a9f..5199a83 100644
+--- a/display-unit/host-tests/preview/render.cpp
++++ b/display-unit/host-tests/preview/render.cpp
+@@ -11,28 +11,29 @@ static auto t0 = std::chrono::steady_clock::now();
+ static uint32_t fakeOffset = 0;
+ extern "C" uint32_t millis(void) { return (uint32_t)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count() + fakeOffset; }
+ bool getLocalTime(struct tm *t, uint32_t) { memset(t, 0, sizeof(*t)); t->tm_hour = 9; t->tm_min = 41; return true; }
+-// The panel, as RGB565 pixels
+-static uint16_t fb[800 * 480];
++// The panel, as RGB565 pixels (480 x 320: the 3.5-inch screen, sideways)
++static const int W = 480, H = 320;
++static uint16_t fb[W * H];
+ static void flush(lv_disp_drv_t *d, const lv_area_t *a, lv_color_t *p) {
+-  for (int y = a->y1; y <= a->y2; y++) for (int x = a->x1; x <= a->x2; x++) fb[y * 800 + x] = (p++)->full;
++  for (int y = a->y1; y <= a->y2; y++) for (int x = a->x1; x <= a->x2; x++) fb[y * W + x] = (p++)->full;
+   lv_disp_flush_ready(d);
+ }
+ static void save(const std::string &path) {
+-  std::ofstream f(path, std::ios::binary); f << "P6\n800 480\n255\n";
+-  for (int i = 0; i < 800 * 480; i++) { uint16_t c = fb[i]; unsigned char rgb[3] = {(unsigned char)(((c >> 11) & 31) * 255 / 31), (unsigned char)(((c >> 5) & 63) * 255 / 63), (unsigned char)((c & 31) * 255 / 31)}; f.write((char*)rgb, 3); }
++  std::ofstream f(path, std::ios::binary); f << "P6\n" << W << " " << H << "\n255\n";
++  for (int i = 0; i < W * H; i++) { uint16_t c = fb[i]; unsigned char rgb[3] = {(unsigned char)(((c >> 11) & 31) * 255 / 31), (unsigned char)(((c >> 5) & 63) * 255 / 63), (unsigned char)((c & 31) * 255 / 31)}; f.write((char*)rgb, 3); }
+ }
+ static void pump(int ms) { for (int i = 0; i < ms / 10; i++) { fakeOffset += 10; uiTick(); lv_timer_handler(); } }
+ int main(int argc, char **argv) {
+   lv_init();
+-  static lv_color_t buf[800 * 40]; static lv_disp_draw_buf_t db; lv_disp_draw_buf_init(&db, buf, nullptr, 800 * 40);
+-  static lv_disp_drv_t dd; lv_disp_drv_init(&dd); dd.hor_res = 800; dd.ver_res = 480; dd.flush_cb = flush; dd.draw_buf = &db; lv_disp_drv_register(&dd);
++  static lv_color_t buf[W * 40]; static lv_disp_draw_buf_t db; lv_disp_draw_buf_init(&db, buf, nullptr, W * 40);
++  static lv_disp_drv_t dd; lv_disp_drv_init(&dd); dd.hor_res = W; dd.ver_res = H; dd.flush_cb = flush; dd.draw_buf = &db; lv_disp_drv_register(&dd);
+   uiBegin();
+   std::ifstream in(argv[1]); std::stringstream ss; ss << in.rdbuf();
+   JsonDocument doc; deserializeJson(doc, ss.str());
+-  uiShowStatus(false, "Waiting for the main unit to connect"); uiShowCamera(false, 0, false); pump(300); save(std::string(argv[2]) + "/waiting.ppm");
++  uiShowStatus(false, "Waiting for the main unit to connect"); pump(300); save(std::string(argv[2]) + "/waiting.ppm");
+   for (JsonPairConst s : doc.as<JsonObjectConst>()) {
+     Fleet f; parseFleet(s.value()["vehicles"], s.value()["vehicleId"] | "", f);
+-    uiShowStatus(true, ""); uiShowCamera(true, 3.1f, false); uiShowFleet(f);
++    uiShowStatus(true, ""); uiShowFleet(f); uiShowLocalHeading(true, 186.0f);
+     uiShowFuel(true, true, true, 62, 3.1f, false); uiShowBattery(true, true, 15.2f, 0.42f, 71, 380, false); pump(200);
+     std::string k = s.key().c_str(); for (char &c : k) if (c == '+') c = '_';
+     save(std::string(argv[2]) + "/" + k + ".ppm");
+diff --git a/display-unit/include/board.h b/display-unit/include/board.h
+index fdb18fd..16fe2be 100644
+--- a/display-unit/include/board.h
++++ b/display-unit/include/board.h
+@@ -1,54 +1,39 @@
+ #pragma once
+ 
+-// Pins for the 5-inch 800x480 ESP32-S3 board sold as "ESP32-8048S050"
+-// (Sunton / "Cheap Yellow Display" family, capacitive touch). The 4.3-inch
+-// ESP32-8048S043 uses the same pins. These match Arduino_GFX's own
+-// example for that board.
++// Pins for the 3.5-inch 320x480 ESP32 touch screen board: "ESP32-32E" with an
++// ST7796 display driver and an XPT2046 resistive touch controller
++// (Elecrow CrowPanel 3.5" / LCDwiki E32R35T / sold as "Electrobot").
++//
++// The display and the touch controller share one SPI bus (SCK, MOSI, MISO)
++// and have a chip select each. The display's reset is tied to the ESP32's
++// reset line, so there's no reset pin to drive.
+ //
+ // A different board? Copy its pins from the seller's demo code into here.
+-// Only this file changes.
++// Only this file (and the matching -D lines in platformio.ini) changes.
+ 
+-#define LCD_WIDTH 800
+-#define LCD_HEIGHT 480
++// The panel is 320 wide and 480 tall as it comes. The screen is used
++// sideways, so the program sees 480 wide and 320 tall.
++#define LCD_WIDTH 480
++#define LCD_HEIGHT 320
+ 
+-#define LCD_BACKLIGHT 2
++// TFT_eSPI rotation for the sideways picture: 1 or 3. If the picture comes
++// out upside down, change one to the other, then calibrate the touch again.
++#define LCD_ROTATION 1
+ 
+-#define LCD_DE 40
+-#define LCD_VSYNC 41
+-#define LCD_HSYNC 39
+-#define LCD_PCLK 42
+-#define LCD_R0 45
+-#define LCD_R1 48
+-#define LCD_R2 47
+-#define LCD_R3 21
+-#define LCD_R4 14
+-#define LCD_G0 5
+-#define LCD_G1 6
+-#define LCD_G2 7
+-#define LCD_G3 15
+-#define LCD_G4 16
+-#define LCD_G5 4
+-#define LCD_B0 8
+-#define LCD_B1 3
+-#define LCD_B2 46
+-#define LCD_B3 9
+-#define LCD_B4 1
++// ── Display (ST7796, SPI) ───────────────────────────────────────────────────
++#define LCD_BACKLIGHT 27  // high = on
++#define LCD_SPI_MISO 12
++#define LCD_SPI_MOSI 13
++#define LCD_SPI_SCLK 14
++#define LCD_CS 15
++#define LCD_DC 2
+ 
+-#define LCD_HSYNC_POLARITY 0
+-#define LCD_HSYNC_FRONT_PORCH 8
+-#define LCD_HSYNC_PULSE_WIDTH 4
+-#define LCD_HSYNC_BACK_PORCH 8
+-#define LCD_VSYNC_POLARITY 0
+-#define LCD_VSYNC_FRONT_PORCH 8
+-#define LCD_VSYNC_PULSE_WIDTH 4
+-#define LCD_VSYNC_BACK_PORCH 8
+-#define LCD_PCLK_ACTIVE_NEG 1
+-#define LCD_PCLK_HZ 16000000
++// ── Touch (XPT2046, resistive, same SPI bus) ────────────────────────────────
++#define TOUCH_CS 33
++#define TOUCH_IRQ 36  // goes low while the screen is pressed (input only)
+ 
+-// GT911 touch controller
+-#define TOUCH_SDA 19
+-#define TOUCH_SCL 20
+-#define TOUCH_INT -1
+-#define TOUCH_RST 38
+-// If taps land in the opposite corner of the screen, use ROTATION_INVERTED
+-#define TOUCH_ROTATION ROTATION_NORMAL
++// Touch calibration for LCD_ROTATION: five numbers in TFT_eSPI's setTouch()
++// format. These are only typical starting values for this kind of panel. Run
++// the calibration once (set TOUCH_CALIBRATE to 1 in platformio.ini, see
++// display_hw.cpp), then paste the five numbers it prints over them.
++#define TOUCH_CAL_DATA {275, 3620, 264, 3532, 1}
+diff --git a/display-unit/include/config.h b/display-unit/include/config.h
+index 1ad3064..daa362f 100644
+--- a/display-unit/include/config.h
++++ b/display-unit/include/config.h
+@@ -17,17 +17,13 @@
+ #define TIME_ZONE_OFFSET_S (5 * 3600 + 30 * 60)  // India, UTC+5:30
+ #define NTP_SERVER "pool.ntp.org"
+ 
+-// ── Camera ──────────────────────────────────────────────────────────────────
+-// The screen also shows the camera's road width, from the same broadcasts
+-// the main unit hears
+-#define CAMERA_UDP_PORT 4210
+-#define CAMERA_FRESH_MS 3000
+-
+-// The main unit's heading and the health unit's readings, on the same port.
+-// Older than this and the screen stops showing them.
++// ── Other units on the hotspot ──────────────────────────────────────────────
++// The main unit's heading and the health unit's readings arrive as small UDP
++// broadcasts on this port. Older than the times below and the screen stops
++// showing them.
++#define LOCAL_UDP_PORT 4210
+ #define LOCAL_HEADING_FRESH_MS 2000
+ #define HEALTH_FRESH_MS 5000
+-#define NARROW_MAX_WIDTH_M 4.0f
+ 
+ // ── Map ─────────────────────────────────────────────────────────────────────
+ // Pixels per metre: closer in a narrow road or at an alert, where lanes are
+diff --git a/display-unit/include/lv_conf.h b/display-unit/include/lv_conf.h
+index a335e2d..cd01d86 100644
+--- a/display-unit/include/lv_conf.h
++++ b/display-unit/include/lv_conf.h
+@@ -10,7 +10,8 @@
+ #define LV_COLOR_DEPTH 16
+ #define LV_COLOR_16_SWAP 0
+ 
+-// Use the normal heap; big blocks go to the board's 8 MB PSRAM
++// Use the normal heap. This board has no PSRAM, so LVGL, Wi-Fi and the
++// server's messages all share the ESP32's 320 KB of internal RAM.
+ #define LV_MEM_CUSTOM 1
+ #define LV_MEM_CUSTOM_INCLUDE <stdlib.h>
+ #define LV_MEM_CUSTOM_ALLOC malloc
+@@ -35,11 +36,10 @@
+ #define LV_USE_PERF_MONITOR 0
+ #define LV_USE_MEM_MONITOR 0
+ 
++#define LV_FONT_MONTSERRAT_12 1
+ #define LV_FONT_MONTSERRAT_14 1
+ #define LV_FONT_MONTSERRAT_16 1
+ #define LV_FONT_MONTSERRAT_20 1
+-#define LV_FONT_MONTSERRAT_28 1
+-#define LV_FONT_MONTSERRAT_40 1
+ #define LV_FONT_DEFAULT &lv_font_montserrat_16
+ 
+ #define LV_USE_THEME_DEFAULT 1
+diff --git a/display-unit/platformio.ini b/display-unit/platformio.ini
+index 70975fc..06a60ce 100644
+--- a/display-unit/platformio.ini
++++ b/display-unit/platformio.ini
+@@ -1,31 +1,54 @@
+ ; Display unit: the car screen (replaces the web dashboard)
+ ;
+-; Board: 5-inch 800x480 ESP32-S3 "ESP32-8048S050" (16 MB flash, 8 MB PSRAM).
+-; Pins are in include/board.h.
++; Board: 3.5-inch 320x480 ESP32 touch screen, "ESP32-32E" with an ST7796
++; display and an XPT2046 resistive touch controller (Elecrow CrowPanel 3.5",
++; LCDwiki E32R35T). It has an ordinary ESP32 (WROOM-32E, 4 MB flash) and no
++; PSRAM. Pins are in include/board.h.
+ ;
+ ; The platform below is pioarduino, a community build of PlatformIO's ESP32
+ ; support that uses Arduino core 3.0.7. The code is written for that core.
+ 
+-[env:esp32-8048s050]
++[env:esp32-e32r35t]
+ platform = https://github.com/pioarduino/platform-espressif32/releases/download/51.03.07/platform-espressif32.zip
+-board = esp32-s3-devkitc-1
++board = esp32dev
+ framework = arduino
+-board_upload.flash_size = 16MB
+-board_build.flash_mode = qio
+-board_build.arduino.memory_type = qio_opi
+ board_build.partitions = huge_app.csv
++; The board's USB chip (CH340C) is happy at this speed
++upload_speed = 460800
+ monitor_speed = 115200
+ monitor_filters = esp32_exception_decoder
+ build_flags =
+-    -DBOARD_HAS_PSRAM
+     -DLV_CONF_INCLUDE_SIMPLE
+     -Iinclude
+-    ; vehicles:update messages can be bigger than the library's 15 KB default
+-    -DWEBSOCKETS_MAX_DATA_SIZE=262144
++    ; vehicles:update messages can be bigger than the library's 15 KB default.
++    ; With no PSRAM, a message this big can only arrive if memory is free for it.
++    -DWEBSOCKETS_MAX_DATA_SIZE=65536
+     -DCORE_DEBUG_LEVEL=1
++    ; TFT_eSPI takes its settings from here, not from its own User_Setup.h.
++    ; The pins must match include/board.h.
++    -DUSER_SETUP_LOADED=1
++    -DST7796_DRIVER=1
++    -DTFT_WIDTH=320
++    -DTFT_HEIGHT=480
++    -DTFT_MISO=12
++    -DTFT_MOSI=13
++    -DTFT_SCLK=14
++    -DTFT_CS=15
++    -DTFT_DC=2
++    -DTFT_RST=-1
++    -DTFT_BL=27
++    -DTFT_BACKLIGHT_ON=HIGH
++    -DTOUCH_CS=33
++    -DLOAD_GLCD=1
++    -DLOAD_FONT2=1
++    -DSPI_FREQUENCY=40000000
++    -DSPI_READ_FREQUENCY=20000000
++    -DSPI_TOUCH_FREQUENCY=2500000
++    ; Colours wrong? Try -DTFT_INVERSION_ON=1 (washed out or negative), or
++    ; -DTFT_RGB_ORDER=TFT_BGR (red and blue swapped).
++    ; Run the touch calibration at start-up by adding -DTOUCH_CALIBRATE=1
+ ; lib/WebSockets is a local copy of arduinoWebSockets with that limit adjustable
+ lib_deps =
+     bblanchon/ArduinoJson@7.2.1
+     lvgl/lvgl@8.3.11
+-    moononournation/GFX Library for Arduino@1.5.0
+-    tamctec/TAMC_GT911@1.0.2
++    bodmer/TFT_eSPI@2.5.43
+diff --git a/display-unit/src/display_hw.cpp b/display-unit/src/display_hw.cpp
+index e1f2d45..1ea4cc4 100644
+--- a/display-unit/src/display_hw.cpp
++++ b/display-unit/src/display_hw.cpp
+@@ -1,79 +1,101 @@
+ #include "display_hw.h"
+ 
+ #include <Arduino.h>
+-#include <Arduino_GFX_Library.h>
+-#include <TAMC_GT911.h>
+-#include <Wire.h>
+-#include <esp_heap_caps.h>
++#include <TFT_eSPI.h>
+ #include <lvgl.h>
+ 
+ #include "board.h"
+ 
++// Set TOUCH_CALIBRATE to 1 (a -D line in platformio.ini) to run the touch
++// calibration at start-up instead of using TOUCH_CAL_DATA from board.h
++#ifndef TOUCH_CALIBRATE
++#define TOUCH_CALIBRATE 0
++#endif
++
+ namespace {
+ 
+-Arduino_ESP32RGBPanel *panel = nullptr;
+-Arduino_RGB_Display *gfx = nullptr;
+-TAMC_GT911 touch(TOUCH_SDA, TOUCH_SCL, TOUCH_INT, TOUCH_RST, LCD_WIDTH, LCD_HEIGHT);
++// The display and the touch controller are both driven by TFT_eSPI, which
++// shares their SPI bus safely. Its settings are the -D lines in platformio.ini.
++TFT_eSPI tft;
+ 
+ lv_disp_draw_buf_t drawBuffer;
+ lv_disp_drv_t displayDriver;
+ lv_indev_drv_t touchDriver;
+ 
+-// LVGL draws into this strip, then it's copied to the panel's frame buffer
+-constexpr int kBufferLines = 40;
++// LVGL draws into this strip, then it's sent to the panel. The board has no
++// PSRAM, so the strip is kept small: 480 x 20 pixels is 19 KB. It's static,
++// so it can't fail to allocate while Wi-Fi is also using memory.
++constexpr int kBufferLines = 20;
++lv_color_t strip[LCD_WIDTH * kBufferLines];
++
++// A touch needs at least this much pressure to count. Lower it if light taps
++// are missed, raise it if the screen sees touches when nobody is pressing.
++constexpr uint16_t kTouchPressure = 350;
+ 
+ void flush(lv_disp_drv_t *driver, const lv_area_t *area, lv_color_t *pixels) {
+   uint32_t w = area->x2 - area->x1 + 1;
+   uint32_t h = area->y2 - area->y1 + 1;
+-  gfx->draw16bitRGBBitmap(area->x1, area->y1, reinterpret_cast<uint16_t *>(&pixels->full), w, h);
++  tft.startWrite();
++  tft.setAddrWindow(area->x1, area->y1, w, h);
++  // true: swap the bytes of each pixel, as LVGL's RGB565 needs for this panel
++  tft.pushColors(reinterpret_cast<uint16_t *>(&pixels->full), w * h, true);
++  tft.endWrite();
+   lv_disp_flush_ready(driver);
+ }
+ 
+ void readTouch(lv_indev_drv_t *, lv_indev_data_t *data) {
+-  touch.read();
+-  if (touch.isTouched && touch.touches > 0) {
++  uint16_t x, y;
++  if (tft.getTouch(&x, &y, kTouchPressure)) {
+     data->state = LV_INDEV_STATE_PR;
+-    data->point.x = touch.points[0].x;
+-    data->point.y = touch.points[0].y;
++    data->point.x = x;
++    data->point.y = y;
+   } else {
+     data->state = LV_INDEV_STATE_REL;
+   }
+ }
+ 
++#if TOUCH_CALIBRATE
++// Asks for a touch on each corner of the screen, then prints the numbers to
++// paste into TOUCH_CAL_DATA in board.h
++void calibrateTouch() {
++  uint16_t cal[5];
++  tft.fillScreen(TFT_BLACK);
++  tft.setTextFont(2);
++  tft.setTextColor(TFT_WHITE, TFT_BLACK);
++  tft.setCursor(20, 0);
++  tft.println("Touch each arrow, with a pen or fingernail");
++  tft.calibrateTouch(cal, TFT_MAGENTA, TFT_BLACK, 15);
++  tft.setTouch(cal);
++  Serial.printf("[Display] Touch calibration. Put this in board.h:\n");
++  Serial.printf("#define TOUCH_CAL_DATA {%u, %u, %u, %u, %u}\n", cal[0], cal[1], cal[2], cal[3],
++                cal[4]);
++}
++#endif
++
+ }  // namespace
+ 
+ bool displayBegin() {
+-  panel = new Arduino_ESP32RGBPanel(
+-      LCD_DE, LCD_VSYNC, LCD_HSYNC, LCD_PCLK,
+-      LCD_R0, LCD_R1, LCD_R2, LCD_R3, LCD_R4,
+-      LCD_G0, LCD_G1, LCD_G2, LCD_G3, LCD_G4, LCD_G5,
+-      LCD_B0, LCD_B1, LCD_B2, LCD_B3, LCD_B4,
+-      LCD_HSYNC_POLARITY, LCD_HSYNC_FRONT_PORCH, LCD_HSYNC_PULSE_WIDTH, LCD_HSYNC_BACK_PORCH,
+-      LCD_VSYNC_POLARITY, LCD_VSYNC_FRONT_PORCH, LCD_VSYNC_PULSE_WIDTH, LCD_VSYNC_BACK_PORCH,
+-      LCD_PCLK_ACTIVE_NEG, LCD_PCLK_HZ);
+-  gfx = new Arduino_RGB_Display(LCD_WIDTH, LCD_HEIGHT, panel, 0, true);
+-
+-  if (!gfx->begin()) {
+-    Serial.println("[Display] Panel didn't start; check board.h");
++  tft.init();
++  tft.setRotation(LCD_ROTATION);
++  if (tft.width() != LCD_WIDTH || tft.height() != LCD_HEIGHT) {
++    Serial.printf("[Display] The picture is %d x %d, not %d x %d; check board.h and the TFT_ lines in platformio.ini\n",
++                  tft.width(), tft.height(), LCD_WIDTH, LCD_HEIGHT);
+     return false;
+   }
+-  gfx->fillScreen(0x0000);
++  tft.fillScreen(TFT_BLACK);
+ 
+   pinMode(LCD_BACKLIGHT, OUTPUT);
+   digitalWrite(LCD_BACKLIGHT, HIGH);
+ 
+-  touch.begin();
+-  touch.setRotation(TOUCH_ROTATION);
++#if TOUCH_CALIBRATE
++  calibrateTouch();
++#else
++  uint16_t cal[5] = TOUCH_CAL_DATA;
++  tft.setTouch(cal);
++#endif
+ 
+   lv_init();
+-
+-  size_t pixels = LCD_WIDTH * kBufferLines;
+-  auto *buffer = static_cast<lv_color_t *>(
+-      heap_caps_malloc(pixels * sizeof(lv_color_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+-  if (!buffer) {
+-    buffer = static_cast<lv_color_t *>(ps_malloc(pixels * sizeof(lv_color_t)));
+-  }
+-  lv_disp_draw_buf_init(&drawBuffer, buffer, nullptr, pixels);
++  lv_disp_draw_buf_init(&drawBuffer, strip, nullptr, LCD_WIDTH * kBufferLines);
+ 
+   lv_disp_drv_init(&displayDriver);
+   displayDriver.hor_res = LCD_WIDTH;
+diff --git a/display-unit/src/display_hw.h b/display-unit/src/display_hw.h
+index 3991c2f..24a3cd4 100644
+--- a/display-unit/src/display_hw.h
++++ b/display-unit/src/display_hw.h
+@@ -1,7 +1,8 @@
+ #pragma once
+ 
+-// Starts the 5-inch panel, its touch controller and LVGL.
+-// Pins come from include/board.h.
++// Starts the 3.5-inch ST7796 panel, its XPT2046 touch controller and LVGL.
++// Pins come from include/board.h; the display library's settings come from
++// the -D lines in platformio.ini.
+ bool displayBegin();
+ 
+ // Call often: lets LVGL redraw and read touches
+diff --git a/display-unit/src/camera_listener.cpp b/display-unit/src/local_listener.cpp
+similarity index 67%
+rename from display-unit/src/camera_listener.cpp
+rename to display-unit/src/local_listener.cpp
+index de1f5d0..e6fa379 100644
+--- a/display-unit/src/camera_listener.cpp
++++ b/display-unit/src/local_listener.cpp
+@@ -1,9 +1,9 @@
+-#include "camera_listener.h"
++#include "local_listener.h"
+ 
+ #include <ArduinoJson.h>
+ #include <WiFi.h>
+ 
+-void CameraListener::update(uint16_t port) {
++void LocalListener::update(uint16_t port) {
+   bool wifiUp = WiFi.status() == WL_CONNECTED;
+ 
+   if (!wifiUp) {
+@@ -14,7 +14,7 @@ void CameraListener::update(uint16_t port) {
+ 
+   if (!listening_) {
+     listening_ = udp_.begin(port);
+-    if (listening_) Serial.printf("[Camera] Listening for widths on UDP %u\n", port);
++    if (listening_) Serial.printf("[Local] Listening for the other units on UDP %u\n", port);
+   }
+ 
+   int size;
+@@ -37,9 +37,7 @@ void CameraListener::update(uint16_t port) {
+       p.heading = doc["heading"] | 0.0f;
+       p.receivedMs = now;
+       position_ = p;
+-      continue;
+-    }
+-    if (doc["type"] == "fuel") {
++    } else if (doc["type"] == "fuel") {
+       FuelReading f;
+       f.ok = doc["ok"] | false;
+       f.calibrated = doc["calibrated"] | false;
+@@ -48,9 +46,7 @@ void CameraListener::update(uint16_t port) {
+       f.low = doc["low"] | false;
+       f.receivedMs = now;
+       fuel_ = f;
+-      continue;
+-    }
+-    if (doc["type"] == "battery") {
++    } else if (doc["type"] == "battery") {
+       BatteryReading b;
+       b.ok = doc["ok"] | false;
+       b.volts = doc["volts"] | 0.0f;
+@@ -61,26 +57,7 @@ void CameraListener::update(uint16_t port) {
+       b.low = doc["low"] | false;
+       b.receivedMs = now;
+       battery_ = b;
+-      continue;
+     }
+-    if (doc["type"] != "width") continue;
+-
+-    WidthReading r;
+-    r.width = doc["width"] | 0.0f;
+-    r.wide = doc["wide"] | false;
+-    r.distance = doc["distance"] | 6.0f;
+-    r.confidence = doc["confidence"] | 0.0f;
+-    r.receivedMs = millis();
+-
+-    last_ = r;
+-    lastMs_ = r.receivedMs;
+-    fresh_ = true;
++    // anything else is not for this screen
+   }
+ }
+-
+-bool CameraListener::take(WidthReading &out) {
+-  if (!fresh_) return false;
+-  fresh_ = false;
+-  out = last_;
+-  return true;
+-}
+diff --git a/display-unit/src/camera_listener.h b/display-unit/src/local_listener.h
+similarity index 68%
+rename from display-unit/src/camera_listener.h
+rename to display-unit/src/local_listener.h
+index 09923af..da9df0d 100644
+--- a/display-unit/src/camera_listener.h
++++ b/display-unit/src/local_listener.h
+@@ -3,19 +3,12 @@
+ #include <Arduino.h>
+ #include <WiFiUdp.h>
+ 
+-// Small JSON packets broadcast on the hotspot (UDP port 4210):
+-//   camera unit:  {"type":"width","width":3.2,"wide":false,"distance":6.0,"confidence":0.8}
++// Small JSON packets broadcast on the hotspot (UDP port 4210) by the other
++// units, which this screen listens for:
+ //   main unit:    {"type":"position","fix":true,"lat":..,"lon":..,"speed":..,"heading":..}
+ //   health unit:  {"type":"fuel","ok":true,"calibrated":true,"percent":62.0,"litres":3.1,...}
+ //                 {"type":"battery","ok":true,"volts":15.2,"amps":0.42,"percent":71,...}
+-struct WidthReading {
+-  float width = 0;       // metres between the two sides of the road
+-  bool wide = false;     // wider than the camera could see
+-  float distance = 0;    // metres ahead of the car where it was measured
+-  float confidence = 0;  // 0 to 1
+-  uint32_t receivedMs = 0;
+-};
+-
++// Any other "type" is ignored.
+ struct PositionReading {
+   bool fix = false;
+   double lat = 0, lon = 0;
+@@ -45,17 +38,11 @@ struct BatteryReading {
+   uint32_t receivedMs = 0;
+ };
+ 
+-class CameraListener {
++class LocalListener {
+  public:
+   // Starts listening once Wi-Fi is up; safe to call every loop
+   void update(uint16_t port);
+ 
+-  // True once per new reading
+-  bool take(WidthReading &out);
+-
+-  bool everHeard() const { return lastMs_ != 0; }
+-  const WidthReading &last() const { return last_; }
+-
+   // The other units' latest readings; receivedMs is 0 until one arrives
+   const PositionReading &position() const { return position_; }
+   const FuelReading &fuel() const { return fuel_; }
+@@ -64,9 +51,6 @@ class CameraListener {
+  private:
+   WiFiUDP udp_;
+   bool listening_ = false;
+-  bool fresh_ = false;
+-  uint32_t lastMs_ = 0;
+-  WidthReading last_;
+   PositionReading position_;
+   FuelReading fuel_;
+   BatteryReading battery_;
+diff --git a/display-unit/src/main.cpp b/display-unit/src/main.cpp
+index 237c364..950b603 100644
+--- a/display-unit/src/main.cpp
++++ b/display-unit/src/main.cpp
+@@ -2,22 +2,22 @@
+ //
+ // Does what the website's dashboard does: logs in with the same account as
+ // the main unit, receives this car's alert and the vehicles nearby from the
+-// server, and shows them on the 5-inch screen.
++// server, and shows them on the 3.5-inch screen.
+ //
+ // Settings: include/config.h, include/secrets.h, and include/board.h for pins.
+ 
+ #include <Arduino.h>
+ 
+-#include "camera_listener.h"
+ #include "config.h"
+ #include "display_hw.h"
++#include "local_listener.h"
+ #include "server_session.h"
+ #include "ui.h"
+ 
+ namespace {
+ 
+ ServerSession session;
+-CameraListener camera;
++LocalListener local;
+ uint32_t lastStatusMs = 0;
+ 
+ }  // namespace
+@@ -26,7 +26,8 @@ void setup() {
+   Serial.begin(115200);
+   delay(300);
+   Serial.println("\nNarrow Road Navigation: display unit");
+-  Serial.printf("PSRAM: %s\n", psramFound() ? "found" : "MISSING (check board settings)");
++  // This board has no PSRAM: everything runs in the ESP32's internal RAM
++  Serial.printf("Free heap %u, largest block %u\n", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
+ 
+   if (!displayBegin()) {
+     Serial.println("Display failed to start");
+@@ -37,25 +38,21 @@ void setup() {
+ 
+ void loop() {
+   session.loop();
+-  camera.update(CAMERA_UDP_PORT);
++  local.update(LOCAL_UDP_PORT);
+ 
+   Fleet fleet;
+   if (session.takeFleet(fleet)) uiShowFleet(fleet);
+   uiShowStatus(session.online(), session.problem());
+ 
+-  const WidthReading &w = camera.last();
+-  bool fresh = camera.everHeard() && millis() - w.receivedMs < CAMERA_FRESH_MS;
+-  uiShowCamera(fresh, w.width, w.wide);
+-
+   // Straight from the other units on the hotspot
+   uint32_t now = millis();
+-  const PositionReading &p = camera.position();
++  const PositionReading &p = local.position();
+   uiShowLocalHeading(p.receivedMs && now - p.receivedMs < LOCAL_HEADING_FRESH_MS && p.hasHeading,
+                      p.heading);
+-  const FuelReading &f = camera.fuel();
++  const FuelReading &f = local.fuel();
+   uiShowFuel(f.receivedMs && now - f.receivedMs < HEALTH_FRESH_MS, f.ok, f.calibrated, f.percent,
+              f.litres, f.low);
+-  const BatteryReading &b = camera.battery();
++  const BatteryReading &b = local.battery();
+   uiShowBattery(b.receivedMs && now - b.receivedMs < HEALTH_FRESH_MS, b.ok, b.volts, b.amps,
+                 b.percent, b.minutesLeft, b.low);
+ 
+@@ -64,9 +61,9 @@ void loop() {
+ 
+   if (millis() - lastStatusMs > 10000) {
+     lastStatusMs = millis();
+-    Serial.printf("[Status] %s | free heap %u, PSRAM %u\n",
++    Serial.printf("[Status] %s | free heap %u, lowest %u, largest block %u\n",
+                   session.problem().empty() ? "showing car" : session.problem().c_str(),
+-                  ESP.getFreeHeap(), ESP.getFreePsram());
++                  ESP.getFreeHeap(), ESP.getMinFreeHeap(), ESP.getMaxAllocHeap());
+   }
+ 
+   delay(5);
+diff --git a/display-unit/src/server_session.cpp b/display-unit/src/server_session.cpp
+index 6045f89..8ba5e44 100644
+--- a/display-unit/src/server_session.cpp
++++ b/display-unit/src/server_session.cpp
+@@ -6,6 +6,8 @@
+ #include <WiFiClientSecure.h>
+ #include <esp_heap_caps.h>
+ 
++#include <utility>
++
+ #include "config.h"
+ #include "root_ca.h"
+ 
+@@ -15,7 +17,9 @@ constexpr uint32_t kHttpTimeoutMs = 60000;  // Render can take a minute to wake
+ constexpr uint32_t kMaxBackoffMs = 60000;
+ constexpr uint32_t kIdentifyRetryMs = 5000;
+ 
+-// vehicles:update can be tens of kilobytes, so its JSON lives in PSRAM
++// vehicles:update can be tens of kilobytes. On a board with PSRAM its JSON
++// lives there; this 3.5-inch board has none (psramFound() is false), so the
++// normal heap is used.
+ struct PsramAllocator : ArduinoJson::Allocator {
+   void *allocate(size_t size) override {
+     return heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+@@ -184,6 +188,15 @@ void ServerSession::onWebSocketEvent(WStype_t type, uint8_t *payload, size_t len
+ }
+ 
+ void ServerSession::onSocketIoEvent(const char *json, size_t length) {
++  // This board has no PSRAM, so the size of the server's messages matters:
++  // log each new biggest one with the memory left, to see how much room there is
++  static size_t biggest = 0;
++  if (length > biggest) {
++    biggest = length;
++    Serial.printf("[Server] Biggest message so far: %u bytes (free heap %u, largest block %u)\n",
++                  (unsigned)length, ESP.getFreeHeap(), ESP.getMaxAllocHeap());
++  }
++
+   JsonDocument doc(jsonAllocator());
+   DeserializationError err = deserializeJson(doc, json, length);
+   if (err) {
+@@ -197,7 +210,7 @@ void ServerSession::onSocketIoEvent(const char *json, size_t length) {
+   if (strcmp(event, "vehicles:update") == 0) {
+     Fleet fleet;
+     if (parseFleet(data["vehicles"], vehicleId_, fleet) && fleet.hasOwn) {
+-      fleet_ = fleet;
++      fleet_ = std::move(fleet);  // moved, not copied: road shapes are big
+       freshFleet_ = true;
+       if (state_ == State::Identifying) setState(State::Live);
+       problem_.clear();
+@@ -274,6 +287,6 @@ void ServerSession::loop() {
+ bool ServerSession::takeFleet(Fleet &out) {
+   if (!freshFleet_) return false;
+   freshFleet_ = false;
+-  out = fleet_;
++  out = std::move(fleet_);
+   return true;
+ }
+diff --git a/display-unit/src/ui.cpp b/display-unit/src/ui.cpp
+index b494c4f..55b643a 100644
+--- a/display-unit/src/ui.cpp
++++ b/display-unit/src/ui.cpp
+@@ -16,12 +16,16 @@
+ namespace {
+ 
+ // ── Layout ──────────────────────────────────────────────────────────────────
+-constexpr int kTopBarH = 44;
+-constexpr int kPanelW = 220;
++// 3.5-inch screen, landscape: 480 x 320
++constexpr int kTopBarH = 36;
++constexpr int kPanelW = 150;
+ constexpr int kMapW = LCD_WIDTH - kPanelW;
+ constexpr int kMapH = LCD_HEIGHT - kTopBarH;
+-constexpr int kCardMargin = 10;
++constexpr int kCardMargin = 6;
+ constexpr int kCardW = kMapW - 2 * kCardMargin;
++constexpr int kCardPad = 8;
++constexpr int kCardIconSize = 48;
++constexpr int kStatusGroupW = LCD_WIDTH - 12 - 150 - 6;  // top bar, minus padding and the title
+ 
+ // ── Colours ─────────────────────────────────────────────────────────────────
+ struct Palette {
+@@ -76,9 +80,6 @@ AlertView view;
+ bool haveFleet = false;
+ bool serverOnline = false;
+ std::string problem = "Starting";
+-bool cameraFresh = false;
+-float cameraWidth = 0;
+-bool cameraWide = false;
+ 
+ bool localHeadingFresh = false;
+ float localHeading = 0;
+@@ -87,14 +88,14 @@ uint32_t lastFlashMs = 0;
+ uint32_t lastClockMs = 0;
+ 
+ // ── Widgets ─────────────────────────────────────────────────────────────────
+-lv_obj_t *screen, *topBar, *titleLabel, *serverLabel, *gpsLabel, *clockLabel, *themeButton,
+-    *themeLabel;
++lv_obj_t *screen, *topBar, *titleLabel, *statusGroup, *serverLabel, *gpsLabel, *clockLabel,
++    *themeButton, *themeLabel;
+ lv_obj_t *mapObj, *overlay, *overlayLabel;
+ lv_obj_t *card, *cardIcon, *cardTitle, *cardDetail, *cardNote, *cardScene, *cardSteps;
+ lv_obj_t *stepLabels[3];
+ lv_obj_t *panel, *compassObj, *headingLabel, *roadLabel, *inRoadTitle, *inRoadLabel,
+-    *mountainBox, *mountainTitle, *mountainRoad, *mountainBend, *cameraLabel, *fuelLabel,
+-    *batteryLabel, *batteryDetail;
++    *mountainBox, *mountainTitle, *mountainRoad, *mountainBend, *fuelLabel, *batteryLabel,
++    *batteryDetail;
+ std::vector<lv_obj_t *> panelTitles;
+ 
+ // ── Drawing helpers ─────────────────────────────────────────────────────────
+@@ -221,20 +222,20 @@ void drawPath(lv_draw_ctx_t *ctx, const MapView &mv, const Path &path, bool clos
+ }
+ 
+ void drawBadge(lv_draw_ctx_t *ctx, lv_coord_t x, lv_coord_t y, int number, uint32_t colour) {
+-  drawCircle(ctx, x, y, 11, colour, 0xffffff, 2);
++  drawCircle(ctx, x, y, 10, colour, 0xffffff, 2);
+   char text[8];
+   snprintf(text, sizeof(text), "%d", number);
+-  drawText(ctx, x - 11, y - 8, 22, text, 0xffffff, &lv_font_montserrat_14);
++  drawText(ctx, x - 10, y - 7, 20, text, 0xffffff, &lv_font_montserrat_12);
+ }
+ 
+ void drawVehicle(lv_draw_ctx_t *ctx, lv_coord_t x, lv_coord_t y, const Vehicle &v, bool own) {
+   uint32_t colour = own ? kOwnColour : typeColour(v.vehicleType);
+   lv_opa_t opa = v.active ? LV_OPA_COVER : LV_OPA_40;
+-  float size = own ? 17 : 13;
+-  if (!own && v.inSameRoad) drawCircle(ctx, x, y, 19, colour, colour, 2, LV_OPA_20);
++  float size = own ? 15 : 12;
++  if (!own && v.inSameRoad) drawCircle(ctx, x, y, 17, colour, colour, 2, LV_OPA_20);
+   drawArrow(ctx, x, y, travelDirection(v), size, colour, opa);
+   if (!own) {
+-    drawText(ctx, x + 12, y + 6, 16, typeInitial(v.vehicleType), pal->text, &lv_font_montserrat_14,
++    drawText(ctx, x + 11, y + 5, 16, typeInitial(v.vehicleType), pal->text, &lv_font_montserrat_12,
+              LV_TEXT_ALIGN_LEFT);
+   }
+ }
+@@ -261,7 +262,7 @@ void drawMap(lv_event_t *e) {
+   mv.scale = close ? MAP_SCALE_CLOSE : ghat ? MAP_SCALE_GHAT : MAP_SCALE_NORMAL;
+   mv.cx = area.x1 + kMapW / 2;
+   // Lower when a card covers the top, so the road around the car stays visible
+-  mv.cy = area.y1 + (view.show ? kMapH * 2 / 3 : kMapH / 2);
++  mv.cy = area.y1 + (view.show ? kMapH * 3 / 4 : kMapH / 2);
+ 
+   // A light grid every 50 m, to show movement
+   float gridStep = 50.0f * mv.scale;
+@@ -295,7 +296,7 @@ void drawMap(lv_event_t *e) {
+   if (own.alert.hasWaitPoint) {
+     lv_point_t p = mv.toScreen(own.alert.waitPoint.lat, own.alert.waitPoint.lon);
+     drawCircle(ctx, p.x, p.y, 9, kRed, 0xffffff, 3);
+-    drawText(ctx, p.x - 50, p.y + 12, 100, "Wait here", kRed, &lv_font_montserrat_14);
++    drawText(ctx, p.x - 50, p.y + 11, 100, "Wait here", kRed, &lv_font_montserrat_12);
+   }
+ 
+   // Other vehicles, with their places in the queue
+@@ -310,14 +311,14 @@ void drawMap(lv_event_t *e) {
+   if (own.alert.queuePosition) drawBadge(ctx, mv.cx + 16, mv.cy - 18, own.alert.queuePosition, kOwnColour);
+ 
+   // North, and a scale bar
+-  drawText(ctx, area.x1 + 10, area.y2 - 52, 30, "N", pal->muted, &lv_font_montserrat_16);
+-  drawArrow(ctx, area.x1 + 25, area.y2 - 64, 0, 7, pal->muted);
++  drawText(ctx, area.x1 + 6, area.y2 - 40, 24, "N", pal->muted, &lv_font_montserrat_12);
++  drawArrow(ctx, area.x1 + 18, area.y2 - 50, 0, 6, pal->muted);
+   float barM = close ? 10 : ghat ? 25 : 50;
+   lv_coord_t barPx = barM * mv.scale;
+-  drawLine(ctx, area.x1 + 50, area.y2 - 20, area.x1 + 50 + barPx, area.y2 - 20, pal->muted, 3);
++  drawLine(ctx, area.x1 + 38, area.y2 - 14, area.x1 + 38 + barPx, area.y2 - 14, pal->muted, 3);
+   char barText[16];
+   snprintf(barText, sizeof(barText), "%.0f m", barM);
+-  drawText(ctx, area.x1 + 50, area.y2 - 42, barPx, barText, pal->muted, &lv_font_montserrat_14);
++  drawText(ctx, area.x1 + 38, area.y2 - 32, barPx, barText, pal->muted, &lv_font_montserrat_12);
+ }
+ 
+ // ── The alert card's icon and road picture ──────────────────────────────────
+@@ -328,44 +329,45 @@ void drawCardIcon(lv_event_t *e) {
+   lv_obj_get_coords(cardIcon, &a);
+   lv_coord_t cx = (a.x1 + a.x2) / 2, cy = (a.y1 + a.y2) / 2;
+   uint32_t c = toneColour(view.tone);
++  // The shapes below are laid out for a 64 px icon; k() scales them to fit
++  const float kScale = static_cast<float>(kCardIconSize) / 64.0f;
++  auto k = [&](float v) { return static_cast<lv_coord_t>(lroundf(v * kScale)); };
++  auto pt = [&](float dx, float dy) {
++    lv_point_t p = {static_cast<lv_coord_t>(cx + k(dx)), static_cast<lv_coord_t>(cy + k(dy))};
++    return p;
++  };
+ 
+   switch (view.icon) {
+     case AlertIcon::Yield: {
+-      lv_point_t outer[3] = {{static_cast<lv_coord_t>(cx - 28), static_cast<lv_coord_t>(cy - 22)},
+-                             {static_cast<lv_coord_t>(cx + 28), static_cast<lv_coord_t>(cy - 22)},
+-                             {cx, static_cast<lv_coord_t>(cy + 26)}};
+-      lv_point_t inner[3] = {{static_cast<lv_coord_t>(cx - 16), static_cast<lv_coord_t>(cy - 15)},
+-                             {static_cast<lv_coord_t>(cx + 16), static_cast<lv_coord_t>(cy - 15)},
+-                             {cx, static_cast<lv_coord_t>(cy + 12)}};
++      lv_point_t outer[3] = {pt(-28, -22), pt(28, -22), pt(0, 26)};
++      lv_point_t inner[3] = {pt(-16, -15), pt(16, -15), pt(0, 12)};
+       drawPolygon(ctx, outer, 3, c);
+       drawPolygon(ctx, inner, 3, 0xffffff);
+       break;
+     }
+     case AlertIcon::ArrowUp:
+-      drawArrow(ctx, cx, cy, 0, 26, c);
++      drawArrow(ctx, cx, cy, 0, 26 * kScale, c);
+       break;
+     case AlertIcon::Check:
+-      drawLine(ctx, cx - 20, cy, cx - 6, cy + 16, c, 8);
+-      drawLine(ctx, cx - 6, cy + 16, cx + 22, cy - 16, c, 8);
++      drawLine(ctx, cx + k(-20), cy, cx + k(-6), cy + k(16), c, k(8));
++      drawLine(ctx, cx + k(-6), cy + k(16), cx + k(22), cy + k(-16), c, k(8));
+       break;
+     case AlertIcon::Car:
+-      drawRect(ctx, cx - 26, cy - 10, cx + 26, cy + 12, c, 6);
+-      drawRect(ctx, cx - 15, cy - 22, cx + 15, cy - 6, c, 6);
+-      drawCircle(ctx, cx - 14, cy + 14, 6, pal->surface, c, 3);
+-      drawCircle(ctx, cx + 14, cy + 14, 6, pal->surface, c, 3);
++      drawRect(ctx, cx + k(-26), cy + k(-10), cx + k(26), cy + k(12), c, k(6));
++      drawRect(ctx, cx + k(-15), cy + k(-22), cx + k(15), cy + k(-6), c, k(6));
++      drawCircle(ctx, cx + k(-14), cy + k(14), k(6), pal->surface, c, k(3));
++      drawCircle(ctx, cx + k(14), cy + k(14), k(6), pal->surface, c, k(3));
+       break;
+     case AlertIcon::Road:
+-      drawLine(ctx, cx - 10, cy - 24, cx - 22, cy + 24, c, 5);
+-      drawLine(ctx, cx + 10, cy - 24, cx + 22, cy + 24, c, 5);
+-      drawLine(ctx, cx, cy - 18, cx, cy - 8, c, 4);
+-      drawLine(ctx, cx, cy + 4, cx, cy + 16, c, 4);
++      drawLine(ctx, cx + k(-10), cy + k(-24), cx + k(-22), cy + k(24), c, k(5));
++      drawLine(ctx, cx + k(10), cy + k(-24), cx + k(22), cy + k(24), c, k(5));
++      drawLine(ctx, cx, cy + k(-18), cx, cy + k(-8), c, k(4));
++      drawLine(ctx, cx, cy + k(4), cx, cy + k(16), c, k(4));
+       break;
+     case AlertIcon::Warning: {
+-      lv_point_t tri[3] = {{cx, static_cast<lv_coord_t>(cy - 26)},
+-                           {static_cast<lv_coord_t>(cx + 28), static_cast<lv_coord_t>(cy + 22)},
+-                           {static_cast<lv_coord_t>(cx - 28), static_cast<lv_coord_t>(cy + 22)}};
++      lv_point_t tri[3] = {pt(0, -26), pt(28, 22), pt(-28, 22)};
+       drawPolygon(ctx, tri, 3, c);
+-      drawText(ctx, cx - 10, cy - 10, 20, "!", 0x000000, &lv_font_montserrat_28);
++      drawText(ctx, cx - 8, cy - 8, 16, "!", 0x000000, &lv_font_montserrat_20);
+       break;
+     }
+   }
+@@ -373,10 +375,10 @@ void drawCardIcon(lv_event_t *e) {
+ 
+ void drawSceneVehicle(lv_draw_ctx_t *ctx, lv_coord_t x, lv_coord_t y, bool facingRight,
+                       uint32_t colour, bool highlight) {
+-  if (highlight) drawRect(ctx, x - 34, y - 16, x + 34, y + 16, colour, 8, colour, 0, LV_OPA_30);
+-  drawRect(ctx, x - 26, y - 10, x + 26, y + 10, colour, 5);
+-  lv_coord_t nose = facingRight ? x + 20 : x - 20;
+-  drawRect(ctx, nose - 4, y - 7, nose + 4, y + 7, 0xffffff, 2, 0, 0, LV_OPA_60);
++  if (highlight) drawRect(ctx, x - 26, y - 13, x + 26, y + 13, colour, 7, colour, 0, LV_OPA_30);
++  drawRect(ctx, x - 20, y - 8, x + 20, y + 8, colour, 4);
++  lv_coord_t nose = facingRight ? x + 15 : x - 15;
++  drawRect(ctx, nose - 3, y - 6, nose + 3, y + 6, 0xffffff, 2, 0, 0, LV_OPA_60);
+ }
+ 
+ void drawScene(lv_event_t *e) {
+@@ -386,41 +388,41 @@ void drawScene(lv_event_t *e) {
+   lv_obj_get_coords(cardScene, &a);
+   const AlertScene &s = view.scene;
+   uint32_t tone = toneColour(view.tone);
+-  lv_coord_t w = a.x2 - a.x1, mid = a.y1 + 22;
++  lv_coord_t w = a.x2 - a.x1, mid = a.y1 + 15;
+ 
+   // The road: starts after the other vehicle when it's still outside
+-  lv_coord_t roadStart = s.outside ? a.x1 + 110 : a.x1;
+-  drawRect(ctx, roadStart, mid - 16, a.x2, mid + 16, pal->road, 6);
++  lv_coord_t roadStart = s.outside ? a.x1 + 84 : a.x1;
++  drawRect(ctx, roadStart, mid - 13, a.x2, mid + 13, pal->road, 5);
+ 
+-  lv_coord_t otherX = a.x1 + 60, ownX = a.x2 - 60;
++  lv_coord_t otherX = a.x1 + 44, ownX = a.x2 - 44;
+   std::string otherType = fleet.own.alert.otherVehicleType;
+   drawSceneVehicle(ctx, otherX, mid, true, typeColour(otherType), s.goes < 0);
+   drawSceneVehicle(ctx, ownX, mid, false, kOwnColour, s.goes > 0);
+   if (fleet.own.alert.otherCount > 1) {
+     char more[8];
+     snprintf(more, sizeof(more), "+%d", fleet.own.alert.otherCount - 1);
+-    drawText(ctx, otherX + 30, mid - 30, 40, more, pal->text, &lv_font_montserrat_14);
++    drawText(ctx, otherX + 22, mid - 26, 30, more, pal->text, &lv_font_montserrat_12);
+   }
+ 
+   // Chevrons showing who moves
+   if (s.goes != 0) {
+     for (int i = 0; i < 3; i++) {
+-      lv_coord_t x = a.x1 + w / 2 - 40 + i * 40;
++      lv_coord_t x = a.x1 + w / 2 - 30 + i * 30;
+       int dir = s.goes < 0 ? 1 : -1;  // the other vehicle goes: move right
+-      drawLine(ctx, x - 8 * dir, mid - 9, x + 6 * dir, mid, tone, 4);
+-      drawLine(ctx, x + 6 * dir, mid, x - 8 * dir, mid + 9, tone, 4);
++      drawLine(ctx, x - 6 * dir, mid - 8, x + 5 * dir, mid, tone, 3);
++      drawLine(ctx, x + 5 * dir, mid, x - 6 * dir, mid + 8, tone, 3);
+     }
+   }
+-  if (s.stopLine) drawLine(ctx, ownX - 42, mid - 18, ownX - 42, mid + 18, kRed, 5);
++  if (s.stopLine) drawLine(ctx, ownX - 32, mid - 15, ownX - 32, mid + 15, kRed, 4);
+ 
+   std::string otherName = vehicleLabel(otherType);
+   if (otherType == "priority") otherName = "Priority";
+   if (otherName.empty()) otherName = "Vehicle";
+   std::string otherText = screenText(otherName + " · " + s.otherLabel);
+   std::string ownText = screenText("You · " + s.ownLabel);
+-  drawText(ctx, a.x1, mid + 22, 200, otherText.c_str(), pal->text, &lv_font_montserrat_14,
++  drawText(ctx, a.x1, mid + 17, 150, otherText.c_str(), pal->text, &lv_font_montserrat_12,
+            LV_TEXT_ALIGN_LEFT);
+-  drawText(ctx, a.x2 - 200, mid + 22, 200, ownText.c_str(), pal->text, &lv_font_montserrat_14,
++  drawText(ctx, a.x2 - 150, mid + 17, 150, ownText.c_str(), pal->text, &lv_font_montserrat_12,
+            LV_TEXT_ALIGN_RIGHT);
+ }
+ 
+@@ -450,10 +452,10 @@ void drawCompass(lv_event_t *e) {
+   lv_area_t a;
+   lv_obj_get_coords(compassObj, &a);
+   lv_coord_t cx = (a.x1 + a.x2) / 2, cy = (a.y1 + a.y2) / 2;
+-  drawCircle(ctx, cx, cy, 30, pal->surface, pal->border, 2);
+-  drawText(ctx, cx - 10, cy - 30, 20, "N", pal->muted, &lv_font_montserrat_14);
++  drawCircle(ctx, cx, cy, 23, pal->surface, pal->border, 2);
++  drawText(ctx, cx - 10, cy - 22, 20, "N", pal->muted, &lv_font_montserrat_12);
+   float d;
+-  if (panelHeading(d)) drawArrow(ctx, cx, cy, d, 19, kOwnColour);
++  if (panelHeading(d)) drawArrow(ctx, cx, cy, d, 14, kOwnColour);
+ }
+ 
+ // ── Building widgets ────────────────────────────────────────────────────────
+@@ -472,7 +474,7 @@ lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, const char *text = "")
+ }
+ 
+ lv_obj_t *panelTitle(const char *text) {
+-  lv_obj_t *t = label(panel, &lv_font_montserrat_14, text);
++  lv_obj_t *t = label(panel, &lv_font_montserrat_12, text);
+   panelTitles.push_back(t);
+   return t;
+ }
+@@ -550,7 +552,7 @@ void refreshPanel() {
+     lv_obj_clear_flag(inRoadTitle, LV_OBJ_FLAG_HIDDEN);
+     lv_obj_clear_flag(inRoadLabel, LV_OBJ_FLAG_HIDDEN);
+     std::string text = inRoad.empty() ? "No other vehicles" : "";
+-    for (size_t i = 0; i < inRoad.size() && i < 4; i++) {
++    for (size_t i = 0; i < inRoad.size() && i < 3; i++) {
+       text += (i ? "\n" : "") + inRoad[i].second;
+     }
+     lv_label_set_text(inRoadLabel, screenText(text).c_str());
+@@ -563,9 +565,8 @@ void refreshPanel() {
+   const MountainInfo &m = own.mountain;
+   if (live && m.active) {
+     lv_obj_clear_flag(mountainBox, LV_OBJ_FLAG_HIDDEN);
+-    std::string title = "MOUNTAIN MODE";
+-    if (m.heading == "UP") title += " · UPHILL";
+-    if (m.heading == "DOWN") title += " · DOWNHILL";
++    // "MOUNTAIN MODE · UPHILL" doesn't fit the narrow panel on one line
++    std::string title = m.heading == "UP" ? "UPHILL" : m.heading == "DOWN" ? "DOWNHILL" : "MOUNTAIN MODE";
+     lv_label_set_text(mountainTitle, screenText(title).c_str());
+     lv_label_set_text(mountainRoad, m.roadName.c_str());
+     if (m.inBend) {
+@@ -583,20 +584,6 @@ void refreshPanel() {
+   lv_obj_invalidate(compassObj);
+ }
+ 
+-void refreshCamera() {
+-  if (!cameraFresh) {
+-    lv_label_set_text(cameraLabel, "No camera reading");
+-    lv_obj_set_style_text_color(cameraLabel, col(pal->muted), 0);
+-  } else if (cameraWide) {
+-    lv_label_set_text_fmt(cameraLabel, "Wider than %.0f m", cameraWidth);
+-    lv_obj_set_style_text_color(cameraLabel, col(kGreen), 0);
+-  } else {
+-    bool narrow = cameraWidth <= NARROW_MAX_WIDTH_M;
+-    lv_label_set_text_fmt(cameraLabel, "%.1f m%s", cameraWidth, narrow ? " \xE2\x80\xA2 narrow" : "");
+-    lv_obj_set_style_text_color(cameraLabel, col(narrow ? kAmber : pal->text), 0);
+-  }
+-}
+-
+ void refreshCard() {
+   if (!view.show) {
+     lv_obj_add_flag(card, LV_OBJ_FLAG_HIDDEN);
+@@ -635,12 +622,12 @@ void refreshCard() {
+ }
+ 
+ void refreshStatus() {
+-  setStatusLabel(serverLabel, serverOnline ? LV_SYMBOL_WIFI " Online" : LV_SYMBOL_REFRESH " Reconnecting",
++  setStatusLabel(serverLabel, serverOnline ? LV_SYMBOL_WIFI " Online" : LV_SYMBOL_REFRESH " Connecting",
+                  serverOnline ? kGreen : kAmber);
+ 
+   const OwnVehicle &own = fleet.own;
+   if (!haveFleet || !own.active) setStatusLabel(gpsLabel, LV_SYMBOL_GPS " No GPS", pal->muted);
+-  else if (own.weakSignal) setStatusLabel(gpsLabel, LV_SYMBOL_GPS " Weak signal", kAmber);
++  else if (own.weakSignal) setStatusLabel(gpsLabel, LV_SYMBOL_GPS " Weak", kAmber);
+   else setStatusLabel(gpsLabel, LV_SYMBOL_GPS " Live", kGreen);
+ 
+   // Why there's no car on the map
+@@ -666,32 +653,42 @@ void uiBegin() {
+ 
+   screen = lv_scr_act();
+   lv_obj_clear_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
+-  lv_obj_set_style_text_font(screen, &lv_font_montserrat_16, 0);
++  lv_obj_set_style_text_font(screen, &lv_font_montserrat_14, 0);
+ 
+-  // Top bar
++  // Top bar: the title on the left, then a row that sizes itself to what it
++  // shows: server, GPS, clock, light/dark button
+   topBar = plainBox(screen);
+   lv_obj_set_size(topBar, LCD_WIDTH, kTopBarH);
+   lv_obj_set_style_bg_opa(topBar, LV_OPA_COVER, 0);
+   lv_obj_set_style_border_side(topBar, LV_BORDER_SIDE_BOTTOM, 0);
+   lv_obj_set_style_border_width(topBar, 1, 0);
+-
+-  titleLabel = label(topBar, &lv_font_montserrat_16, screenText("Narrow Road · " ACCOUNT_USERNAME).c_str());
+-  lv_obj_align(titleLabel, LV_ALIGN_LEFT_MID, 12, 0);
+-
+-  themeButton = lv_btn_create(topBar);
+-  lv_obj_set_size(themeButton, 70, 32);
+-  lv_obj_align(themeButton, LV_ALIGN_RIGHT_MID, -6, 0);
++  lv_obj_set_style_pad_hor(topBar, 6, 0);
++  lv_obj_set_flex_flow(topBar, LV_FLEX_FLOW_ROW);
++  lv_obj_set_flex_align(topBar, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
++                        LV_FLEX_ALIGN_CENTER);
++
++  // "Narrow Road · name"; a long account name is cut off with "..."
++  titleLabel = label(topBar, &lv_font_montserrat_14, screenText("Narrow Road · " ACCOUNT_USERNAME).c_str());
++  lv_obj_set_size(titleLabel, 150, 18);  // one line: "..." needs a fixed height
++  lv_label_set_long_mode(titleLabel, LV_LABEL_LONG_DOT);
++
++  statusGroup = plainBox(topBar);
++  lv_obj_set_size(statusGroup, kStatusGroupW, kTopBarH - 2);
++  lv_obj_set_flex_flow(statusGroup, LV_FLEX_FLOW_ROW);
++  lv_obj_set_flex_align(statusGroup, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
++  lv_obj_set_style_pad_column(statusGroup, 10, 0);
++
++  serverLabel = label(statusGroup, &lv_font_montserrat_12);
++  gpsLabel = label(statusGroup, &lv_font_montserrat_12);
++  clockLabel = label(statusGroup, &lv_font_montserrat_16, "--:--");
++
++  // A finger-sized target for a resistive screen: 60 x 30
++  themeButton = lv_btn_create(statusGroup);
++  lv_obj_set_size(themeButton, 60, 30);
+   lv_obj_add_event_cb(themeButton, onThemeButton, LV_EVENT_CLICKED, nullptr);
+-  themeLabel = label(themeButton, &lv_font_montserrat_14, "Light");
++  themeLabel = label(themeButton, &lv_font_montserrat_12, "Light");
+   lv_obj_center(themeLabel);
+ 
+-  clockLabel = label(topBar, &lv_font_montserrat_20, "--:--");
+-  lv_obj_align(clockLabel, LV_ALIGN_RIGHT_MID, -90, 0);
+-  gpsLabel = label(topBar, &lv_font_montserrat_14);
+-  lv_obj_align(gpsLabel, LV_ALIGN_RIGHT_MID, -170, 0);
+-  serverLabel = label(topBar, &lv_font_montserrat_14);
+-  lv_obj_align(serverLabel, LV_ALIGN_RIGHT_MID, -300, 0);
+-
+   // Map
+   mapObj = plainBox(screen);
+   lv_obj_set_pos(mapObj, 0, kTopBarH);
+@@ -701,12 +698,12 @@ void uiBegin() {
+ 
+   // Message over the map when there's no car to show
+   overlay = plainBox(mapObj);
+-  lv_obj_set_size(overlay, kMapW - 80, LV_SIZE_CONTENT);
++  lv_obj_set_size(overlay, kMapW - 40, LV_SIZE_CONTENT);
+   lv_obj_center(overlay);
+   lv_obj_set_style_bg_opa(overlay, LV_OPA_90, 0);
+-  lv_obj_set_style_radius(overlay, 12, 0);
+-  lv_obj_set_style_pad_all(overlay, 20, 0);
+-  overlayLabel = label(overlay, &lv_font_montserrat_20);
++  lv_obj_set_style_radius(overlay, 10, 0);
++  lv_obj_set_style_pad_all(overlay, 12, 0);
++  overlayLabel = label(overlay, &lv_font_montserrat_16);
+   lv_obj_set_width(overlayLabel, LV_PCT(100));
+   lv_label_set_long_mode(overlayLabel, LV_LABEL_LONG_WRAP);
+   lv_obj_set_style_text_align(overlayLabel, LV_TEXT_ALIGN_CENTER, 0);
+@@ -716,96 +713,101 @@ void uiBegin() {
+   lv_obj_set_pos(card, kCardMargin, kTopBarH + kCardMargin);
+   lv_obj_set_size(card, kCardW, LV_SIZE_CONTENT);
+   lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+-  lv_obj_set_style_radius(card, 14, 0);
+-  lv_obj_set_style_border_width(card, 4, 0);
+-  lv_obj_set_style_pad_all(card, 12, 0);
+-  lv_obj_set_style_pad_row(card, 8, 0);
++  lv_obj_set_style_radius(card, 12, 0);
++  lv_obj_set_style_border_width(card, 3, 0);
++  lv_obj_set_style_pad_all(card, kCardPad, 0);
++  lv_obj_set_style_pad_row(card, 4, 0);
+   lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
+ 
+   lv_obj_t *head = plainBox(card);
+   lv_obj_set_size(head, LV_PCT(100), LV_SIZE_CONTENT);
+   lv_obj_set_flex_flow(head, LV_FLEX_FLOW_ROW);
+-  lv_obj_set_style_pad_column(head, 12, 0);
++  lv_obj_set_style_pad_column(head, 8, 0);
+   cardIcon = plainBox(head);
+-  lv_obj_set_size(cardIcon, 64, 64);
++  lv_obj_set_size(cardIcon, kCardIconSize, kCardIconSize);
+   lv_obj_add_event_cb(cardIcon, drawCardIcon, LV_EVENT_DRAW_MAIN, nullptr);
+   lv_obj_t *texts = plainBox(head);
+-  lv_obj_set_size(texts, kCardW - 24 - 64 - 12, LV_SIZE_CONTENT);
++  // Card width, minus its padding (both sides), its 3 px border, the icon and the gap
++  lv_obj_set_size(texts, kCardW - 2 * kCardPad - 6 - kCardIconSize - 8, LV_SIZE_CONTENT);
+   lv_obj_set_flex_flow(texts, LV_FLEX_FLOW_COLUMN);
+-  lv_obj_set_style_pad_row(texts, 2, 0);
+-  cardTitle = label(texts, &lv_font_montserrat_28);
+-  cardDetail = label(texts, &lv_font_montserrat_20);
+-  cardNote = label(texts, &lv_font_montserrat_16);
++  lv_obj_set_style_pad_row(texts, 1, 0);
++  cardTitle = label(texts, &lv_font_montserrat_20);
++  cardDetail = label(texts, &lv_font_montserrat_14);
++  cardNote = label(texts, &lv_font_montserrat_12);
+   for (lv_obj_t *l : {cardTitle, cardDetail, cardNote}) {
+     lv_obj_set_width(l, LV_PCT(100));
+     lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
+   }
+ 
+   cardScene = plainBox(card);
+-  lv_obj_set_size(cardScene, LV_PCT(100), 64);
++  lv_obj_set_size(cardScene, LV_PCT(100), 48);
+   lv_obj_add_event_cb(cardScene, drawScene, LV_EVENT_DRAW_MAIN, nullptr);
+ 
+   cardSteps = plainBox(card);
+   lv_obj_set_size(cardSteps, LV_PCT(100), LV_SIZE_CONTENT);
+   lv_obj_set_flex_flow(cardSteps, LV_FLEX_FLOW_ROW);
+-  lv_obj_set_style_pad_column(cardSteps, 8, 0);
++  lv_obj_set_style_pad_column(cardSteps, 6, 0);
+   for (int i = 0; i < 3; i++) {
+-    stepLabels[i] = label(cardSteps, &lv_font_montserrat_16);
+-    lv_obj_set_style_pad_hor(stepLabels[i], 10, 0);
+-    lv_obj_set_style_pad_ver(stepLabels[i], 4, 0);
+-    lv_obj_set_style_radius(stepLabels[i], 12, 0);
++    stepLabels[i] = label(cardSteps, &lv_font_montserrat_14);
++    lv_obj_set_style_pad_hor(stepLabels[i], 8, 0);
++    lv_obj_set_style_pad_ver(stepLabels[i], 3, 0);
++    lv_obj_set_style_radius(stepLabels[i], 10, 0);
+   }
+ 
+-  // Side panel
++  // Side panel. It scrolls with a finger when its contents are taller than
++  // the screen (inside a narrow road on a ghat road, for instance); what
++  // matters most is at the top, and fuel and battery are last.
+   panel = plainBox(screen);
++  lv_obj_add_flag(panel, LV_OBJ_FLAG_SCROLLABLE);
++  lv_obj_set_scroll_dir(panel, LV_DIR_VER);
++  lv_obj_set_scrollbar_mode(panel, LV_SCROLLBAR_MODE_AUTO);
+   lv_obj_set_pos(panel, kMapW, kTopBarH);
+   lv_obj_set_size(panel, kPanelW, kMapH);
+   lv_obj_set_style_bg_opa(panel, LV_OPA_COVER, 0);
+   lv_obj_set_style_border_side(panel, LV_BORDER_SIDE_LEFT, 0);
+   lv_obj_set_style_border_width(panel, 1, 0);
+-  lv_obj_set_style_pad_all(panel, 14, 0);
+-  lv_obj_set_style_pad_row(panel, 6, 0);
++  lv_obj_set_style_pad_all(panel, 8, 0);
++  lv_obj_set_style_pad_row(panel, 3, 0);
+   lv_obj_set_flex_flow(panel, LV_FLEX_FLOW_COLUMN);
+ 
+   panelTitle("HEADING");
+   lv_obj_t *headingRow = plainBox(panel);
+-  lv_obj_set_size(headingRow, LV_PCT(100), 66);
++  lv_obj_set_size(headingRow, LV_PCT(100), 48);
+   compassObj = plainBox(headingRow);
+-  lv_obj_set_size(compassObj, 66, 66);
++  lv_obj_set_size(compassObj, 48, 48);
+   lv_obj_add_event_cb(compassObj, drawCompass, LV_EVENT_DRAW_MAIN, nullptr);
+-  headingLabel = label(headingRow, &lv_font_montserrat_28, "--");
++  headingLabel = label(headingRow, &lv_font_montserrat_16, "--");
+   lv_obj_align(headingLabel, LV_ALIGN_RIGHT_MID, 0, 0);
+ 
+   panelTitle("ROAD");
+-  roadLabel = label(panel, &lv_font_montserrat_20, "--");
++  roadLabel = label(panel, &lv_font_montserrat_14, "--");
+   lv_obj_set_width(roadLabel, LV_PCT(100));
+   lv_label_set_long_mode(roadLabel, LV_LABEL_LONG_WRAP);
+ 
+   inRoadTitle = panelTitle("IN THIS ROAD");
+-  inRoadLabel = label(panel, &lv_font_montserrat_14);
++  inRoadLabel = label(panel, &lv_font_montserrat_12);
+   lv_obj_set_width(inRoadLabel, LV_PCT(100));
+ 
+   mountainBox = plainBox(panel);
+   lv_obj_set_size(mountainBox, LV_PCT(100), LV_SIZE_CONTENT);
+   lv_obj_set_flex_flow(mountainBox, LV_FLEX_FLOW_COLUMN);
+-  lv_obj_set_style_pad_row(mountainBox, 2, 0);
+-  lv_obj_set_style_pad_top(mountainBox, 6, 0);
+-  mountainTitle = label(mountainBox, &lv_font_montserrat_14, "MOUNTAIN MODE");
++  lv_obj_set_style_pad_row(mountainBox, 1, 0);
++  lv_obj_set_style_pad_top(mountainBox, 3, 0);
++  mountainTitle = label(mountainBox, &lv_font_montserrat_12, "MOUNTAIN MODE");
+   lv_obj_set_width(mountainTitle, LV_PCT(100));
+   lv_label_set_long_mode(mountainTitle, LV_LABEL_LONG_WRAP);
+   lv_obj_set_style_text_color(mountainTitle, col(kGhatColour), 0);
+-  mountainRoad = label(mountainBox, &lv_font_montserrat_16);
++  mountainRoad = label(mountainBox, &lv_font_montserrat_12);
+   lv_obj_set_width(mountainRoad, LV_PCT(100));
+   lv_label_set_long_mode(mountainRoad, LV_LABEL_LONG_WRAP);
+-  mountainBend = label(mountainBox, &lv_font_montserrat_16);
+-
+-  panelTitle("ROAD AHEAD (CAMERA)");
+-  cameraLabel = label(panel, &lv_font_montserrat_16);
++  mountainBend = label(mountainBox, &lv_font_montserrat_14);
++  lv_obj_set_width(mountainBend, LV_PCT(100));
++  lv_label_set_long_mode(mountainBend, LV_LABEL_LONG_WRAP);
+ 
+   panelTitle("FUEL \xE2\x80\xA2 BATTERY");
+-  fuelLabel = label(panel, &lv_font_montserrat_16);
+-  batteryLabel = label(panel, &lv_font_montserrat_16);
+-  batteryDetail = label(panel, &lv_font_montserrat_14);
++  fuelLabel = label(panel, &lv_font_montserrat_14);
++  batteryLabel = label(panel, &lv_font_montserrat_14);
++  batteryDetail = label(panel, &lv_font_montserrat_12);
+   for (lv_obj_t *l : {fuelLabel, batteryLabel, batteryDetail}) {
+     lv_obj_set_width(l, LV_PCT(100));
+     lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
+@@ -813,7 +815,6 @@ void uiBegin() {
+ 
+   applyTheme();
+   refreshPanel();
+-  refreshCamera();
+   uiShowFuel(false, false, false, -1, -1, false);
+   uiShowBattery(false, false, 0, 0, -1, -1, false);
+   refreshCard();
+@@ -844,14 +845,6 @@ void uiShowStatus(bool online, const std::string &p) {
+   refreshStatus();
+ }
+ 
+-void uiShowCamera(bool fresh, float widthM, bool wide) {
+-  if (fresh == cameraFresh && fabsf(widthM - cameraWidth) < 0.05f && wide == cameraWide) return;
+-  cameraFresh = fresh;
+-  cameraWidth = widthM;
+-  cameraWide = wide;
+-  refreshCamera();
+-}
+-
+ void uiShowLocalHeading(bool fresh, float heading) {
+   bool changed = fresh != localHeadingFresh || (fresh && fabsf(heading - localHeading) >= 1.0f);
+   if (!changed) return;
+@@ -904,14 +897,14 @@ void uiShowBattery(bool fresh, bool ok, float volts, float amps, float percent,
+     snprintf(text, sizeof(text), "Battery: not connected");
+     colour = kAmber;
+   } else {
+-    snprintf(text, sizeof(text), "Battery %.0f%% \xE2\x80\xA2 %.1f V%s", percent, volts,
+-             low ? " \xE2\x80\xA2 LOW" : "");
++    snprintf(text, sizeof(text), "Battery %.0f%%%s", percent, low ? " \xE2\x80\xA2 LOW" : "");
+     colour = low ? kRed : (percent < 40 ? kAmber : kGreen);
+     if (minutesLeft >= 0) {
+       int m = static_cast<int>(lroundf(minutesLeft));
+-      snprintf(detail, sizeof(detail), "%.2f A \xE2\x80\xA2 %dh %02dm left", amps, m / 60, m % 60);
++      snprintf(detail, sizeof(detail), "%.1f V \xE2\x80\xA2 %.2f A \xE2\x80\xA2 %dh %02dm left", volts,
++               amps, m / 60, m % 60);
+     } else {
+-      snprintf(detail, sizeof(detail), "%.2f A", amps);
++      snprintf(detail, sizeof(detail), "%.1f V \xE2\x80\xA2 %.2f A", volts, amps);
+     }
+   }
+   setLabel(batteryLabel, text, colour);
+diff --git a/display-unit/src/ui.h b/display-unit/src/ui.h
+index b191c1b..e29deca 100644
+--- a/display-unit/src/ui.h
++++ b/display-unit/src/ui.h
+@@ -4,14 +4,16 @@
+ 
+ #include "fleet.h"
+ 
+-// The car screen, laid out like the website's dashboard on 800x480:
++// The car screen, laid out like the website's dashboard on the 3.5-inch
++// 480x320 screen (landscape):
+ //   top bar    name, server and GPS status, clock, light/dark button
+ //   map        your car in the middle, narrow road outlines, the road ahead
+ //              at an entrance, other cars with queue numbers, hairpins
+ //   alert card over the top of the map: icon, title, detail, note, the
+ //              give-way road picture and steps
+-//   side panel heading, road, vehicles in this road, Mountain Mode, camera,
+-//              fuel and battery
++//   side panel heading, road, vehicles in this road, Mountain Mode, fuel
++//              and battery. It scrolls up and down when there is more than
++//              fits.
+ void uiBegin();
+ 
+ void uiShowFleet(const Fleet &fleet);
+@@ -20,9 +22,6 @@ void uiShowFleet(const Fleet &fleet);
+ // such as "Waiting for the main unit to connect", or empty.
+ void uiShowStatus(bool online, const std::string &problem);
+ 
+-// The camera's latest road width; fresh is false when it's gone quiet
+-void uiShowCamera(bool fresh, float widthM, bool wide);
+-
+ // The heading straight from the main unit on the hotspot (faster than the
+ // server, and works without internet). fresh is false when it's gone quiet,
+ // and the panel goes back to the server's direction.
+diff --git a/docs/BUILD_GUIDE.md b/docs/BUILD_GUIDE.md
+index 08a424b..ec95a00 100644
+--- a/docs/BUILD_GUIDE.md
++++ b/docs/BUILD_GUIDE.md
+@@ -17,7 +17,7 @@ If a step doesn't turn out as described, stop there and send the serial monitor
+ | **GY-271 compass** | No | Measures the earth's magnetic field, which tells which way the car faces. The ESP32 sets it up each time it starts |
+ | **Breadboard** | No | A board full of holes that joins wires together without soldering |
+ | **Jumper wires** | No | Short wires with pins on the ends. **Male** end = a pin that goes into a hole. **Female** end = a socket that slides over a pin |
+-| **4 × Li-ion cells** | No | **Leave these in the box for now.** They need a charger board first. See Stage 16 |
++| **4 × Li-ion cells** | No | **Leave these in the box for now.** They need a charger board first. See Stage 15 |
+ 
+ **You also need:**
+ - Your **laptop**.
+@@ -376,52 +376,18 @@ Your phone app gets logged out. That's expected: one account drives one car devi
+ 
+ ---
+ 
+-## Stage 13: add the phone camera (do this last)
+-
+-Only after Stages 9 to 12 work.
+-
+-- [ ] **Install the camera program's parts (once).**
+-  1. In VS Code, **File → Open Folder** and choose the top `narrow-road-hardware` folder.
+-  2. Open **Terminal → New Terminal** and type:
+-
+-     ```
+-     pip install -r camera-unit/python/requirements.txt
+-     ```
+-- [ ] **Install IP Webcam on the phone** (Play Store). Open it, scroll to the bottom and tap **Start server**. It shows an address like `http://192.168.43.1:8080`. Write it down.
+-- [ ] **Join the laptop to the phone hotspot.** If IP Webcam's address doesn't work: in a terminal, type `ipconfig` and find the Wi-Fi adapter's **Default Gateway**. That number is the phone; use `http://THAT-NUMBER:8080`.
+-- [ ] **Mount the phone firmly** in the car: centred, looking straight ahead and slightly down, so the road 4 to 8 m ahead is in the lower half of the picture. A windscreen phone holder works. If it moves, calibrate again.
+-- [ ] **Calibrate the camera once.**
+-  1. On flat ground, put four markers (stones or chalk crosses) at the corners of a rectangle **2 m wide**, from **4 m to 8 m ahead** of the camera, centred on the car. Measure along the ground from directly below the phone.
+-  2. Run:
+-
+-     ```
+-     cd camera-unit/python
+-     python calibrate.py --source http://192.168.43.1:8080/video
+-     ```
+-
+-  3. In the window, click the markers in this order: **near-left, near-right, far-right, far-left**, then press `Enter`. It saves `calibration.json`.
+-- [ ] **Run it while driving:**
+-
+-  ```
+-  python width.py --source http://192.168.43.1:8080/video
+-  ```
+-
+-  If Windows asks whether Python may use the network, click **Allow**. The ESP32's status line then ends with `camera: 3.2 m, 0s ago`. Press `q` in the picture window to stop.
+-
+----
+-
+-## Stage 14: every time after the first setup
++## Stage 13: every time after the first setup
+ 
+ No uploading, no calibrating:
+ 
+-1. **Phone:** hotspot and mobile data on. For the camera, also **IP Webcam → Start server**.
++1. **Phone:** hotspot and mobile data on.
+ 2. **ESP32:** give it USB power (laptop, power bank, or USB car charger). It connects in 10 to 60 seconds.
+-3. **Laptop:** join the hotspot. For the camera, run `python width.py --source http://…:8080/video`.
++3. **Laptop:** join the hotspot.
+ 4. **Browser:** open the dashboard and log in.
+ 
+ ---
+ 
+-## Stage 15: when something's wrong
++## Stage 14: when something's wrong
+ 
+ | Problem | Most likely cause | Fix |
+ |---|---|---|
+@@ -443,7 +409,7 @@ For anything else: select the serial monitor text, copy it with `Ctrl+C`, and se
+ 
+ ---
+ 
+-## Stage 16: safety
++## Stage 15: safety
+ 
+ **Leave the Li-ion cells in the box for now.** Without a charger and protection board they can overheat or catch fire if shorted or wired wrongly.
+ 
+diff --git a/docs/build-guide.html b/docs/build-guide.html
+index 7c7acb4..dbfc280 100644
+--- a/docs/build-guide.html
++++ b/docs/build-guide.html
+@@ -185,13 +185,12 @@ html { scroll-behavior: smooth; }
+     <li><a href="#gps">GPS outdoors</a></li>
+     <li><a href="#compass">Calibrate the compass</a></li>
+     <li><a href="#website">See it on the website</a></li>
+-    <li><a href="#camera">Phone camera</a></li>
+     <li><a href="#everyday">Every time after</a></li>
+     <li><a href="#trouble">When something's wrong</a></li>
+     <li><a href="#safety">Safety</a></li>
+   </ol>
+   <div class="progress"><span id="progText">0 of 0 steps done</span><div class="bar"><i id="progBar"></i></div></div>
+-  <div style="margin-top:14px;font-size:13px">Other guides: <a href="health-guide.html">health unit</a> · <a href="camera-guide.html">camera</a></div>
++  <div style="margin-top:14px;font-size:13px">Other guides: <a href="health-guide.html">health unit</a></div>
+ </nav>
+ 
+ <main>
+@@ -214,7 +213,7 @@ html { scroll-behavior: smooth; }
+   </div>
+   <h3>You also need</h3>
+   <ul>
+-    <li>Your <b>laptop</b> (Windows), to load the code and later run the camera program.</li>
++    <li>Your <b>laptop</b> (Windows), to load the code.</li>
+     <li>A <b>USB data cable</b> that fits the ESP32: micro-USB on most DevKit boards, USB-C on some. Many cables that come with phones only charge and won't work. If you have a few, try them all.</li>
+     <li>Your <b>phone</b> with mobile data, for the hotspot.</li>
+     <li>Your Narrow Road <b>account</b> username and password (the one from the Android app).</li>
+@@ -572,46 +571,23 @@ Type help for the heading calibration commands
+ </section>
+ 
+ <!-- 13 -->
+-<section class="stage" id="camera">
+-  <div class="stage-head"><span class="stage-no">13</span><h2>Add the phone camera</h2><span class="time">do this last</span></div>
+-  <p>Do this only after stages 9 to 12 work. The phone films the road ahead, the laptop measures the road's width, and it sends each reading over the hotspot to the ESP32.</p>
+-  <ol class="steps">
+-    <li><input type="checkbox" id="s-cam-py"><div><b>Install the camera program's parts on the laptop (once).</b>
+-      <p>In VS Code: <b>File → Open Folder</b>, choose the top <span class="mono">narrow-road-hardware</span> folder. Open a terminal with <b>Terminal → New Terminal</b>, then type:</p>
+-<pre><code>pip install -r camera-unit/python/requirements.txt</code></pre></div></li>
+-    <li><input type="checkbox" id="s-cam-app"><div><b>Install IP Webcam on the phone</b> (Play Store), open it, scroll to the bottom and tap <b>Start server</b>. It shows an address such as <span class="mono">http://192.168.43.1:8080</span>. Write it down.</div></li>
+-    <li><input type="checkbox" id="s-cam-join"><div><b>Join the laptop to the phone hotspot.</b>
+-      <p>If IP Webcam's address doesn't open in the laptop browser: open a terminal, type <code>ipconfig</code>, and find the Wi-Fi adapter's <b>Default Gateway</b>. That number is the phone. Use <span class="mono">http://THAT-NUMBER:8080</span>.</p></div></li>
+-    <li><input type="checkbox" id="s-cam-mount"><div><b>Mount the phone firmly</b> in the car: centred, looking straight ahead and slightly down, so the road 4 to 8 m ahead is in the lower half of the picture. A windscreen phone holder works. If it moves later, calibrate again.</div></li>
+-    <li><input type="checkbox" id="s-cam-cal"><div><b>Calibrate the camera once.</b>
+-      <p>On flat ground, put four markers (stones or chalk crosses) at the corners of a rectangle <b>2 m wide</b>, from <b>4 m to 8 m ahead</b> of the camera, centred on the car. Measure along the ground from directly below the phone. Then:</p>
+-<pre><code>cd camera-unit/python
+-python calibrate.py --source http://192.168.43.1:8080/video</code></pre>
+-      <p>A window shows the picture. Click the markers in this order: <b>near-left, near-right, far-right, far-left</b>. Press <kbd>Enter</kbd>. It saves <code>calibration.json</code>.</p></div></li>
+-    <li><input type="checkbox" id="s-cam-run"><div><b>Run it while driving:</b>
+-<pre><code>python width.py --source http://192.168.43.1:8080/video</code></pre>
+-      <p>If Windows asks whether Python may use the network, click <b>Allow</b>. The ESP32's status line now ends with <span class="mono">camera: 3.2 m, 0s ago</span>. Press <kbd>q</kbd> in the picture window to stop.</p></div></li>
+-  </ol>
+-</section>
+-
+-<!-- 14 -->
+ <section class="stage" id="everyday">
+-  <div class="stage-head"><span class="stage-no">14</span><h2>Every time after the first setup</h2></div>
++  <div class="stage-head"><span class="stage-no">13</span><h2>Every time after the first setup</h2></div>
+   <p>No uploading and no calibrating. Just:</p>
+   <div class="table-box"><table>
+     <thead><tr><th>Order</th><th>Do this</th></tr></thead>
+     <tbody>
+-      <tr><td class="num">1</td><td>Phone: turn on the <b>hotspot</b> and mobile data. For the camera, also open <b>IP Webcam → Start server</b></td></tr>
++      <tr><td class="num">1</td><td>Phone: turn on the <b>hotspot</b> and mobile data</td></tr>
+       <tr><td class="num">2</td><td>ESP32: give it <b>USB power</b> (laptop, power bank, or a USB car charger). It joins the hotspot and connects in about 10 to 60 seconds</td></tr>
+-      <tr><td class="num">3</td><td>Laptop: join the hotspot, and for the camera run <code>python width.py --source http://…:8080/video</code></td></tr>
++      <tr><td class="num">3</td><td>Laptop: join the hotspot</td></tr>
+       <tr><td class="num">4</td><td>Browser: open the dashboard and log in</td></tr>
+     </tbody>
+   </table></div>
+ </section>
+ 
+-<!-- 15 -->
++<!-- 14 -->
+ <section class="stage" id="trouble">
+-  <div class="stage-head"><span class="stage-no">15</span><h2>When something's wrong</h2></div>
++  <div class="stage-head"><span class="stage-no">14</span><h2>When something's wrong</h2></div>
+   <div class="table-box"><table>
+     <thead><tr><th>Problem</th><th>Most likely cause</th><th>Fix</th></tr></thead>
+     <tbody>
+@@ -633,9 +609,9 @@ python calibrate.py --source http://192.168.43.1:8080/video</code></pre>
+   <p>For anything else: copy the serial monitor text (select it, then <kbd>Ctrl</kbd>+<kbd>C</kbd>) and send it to Claude. Replace any password in it with <span class="mono">****</span> first.</p>
+ </section>
+ 
+-<!-- 16 -->
++<!-- 15 -->
+ <section class="stage" id="safety">
+-  <div class="stage-head"><span class="stage-no">16</span><h2>Safety</h2></div>
++  <div class="stage-head"><span class="stage-no">15</span><h2>Safety</h2></div>
+   <div class="callout warn"><strong>Leave the Li-ion cells in the box for now</strong>
+     <p>Without a charger and protection board they can overheat or catch fire if shorted or wired wrongly.</p>
+     <ul>
+diff --git a/docs/camera-guide.html b/docs/camera-guide.html
+deleted file mode 100644
+index af56789..0000000
+--- a/docs/camera-guide.html
++++ /dev/null
+@@ -1,519 +0,0 @@
+-<!doctype html>
+-<html lang="en">
+-<meta charset="utf-8">
+-<meta name="viewport" content="width=device-width, initial-scale=1">
+-<title>Camera Unit Guide</title>
+-<meta name="claude:viewport-fit-sides" content="cover">
+-<link rel="preconnect" href="https://fonts.googleapis.com">
+-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+-<style>
+-/* Same bench-manual layout as the main unit's guide (build-guide.html) */
+-:root {
+-  --bg: #f6f7f4;
+-  --surface: #ffffff;
+-  --ink: #17201b;
+-  --muted: #5a665f;
+-  --line: #d9ded8;
+-  --accent: #1d6b48;
+-  --accent-soft: #e3f0e8;
+-  --warn: #a4410f;
+-  --warn-soft: #fcebdd;
+-  --code-bg: #eef1ec;
+-  --pcb: #1f3d30;
+-  --pcb-ink: #e8f2ec;
+-  --rail-plus: #f6d8d8;
+-  --rail-minus: #d8e1f6;
+-  --w-gnd: #222222;
+-  --w-3v3: #d92b2b;
+-  --w-trig: #f08c00;
+-  --w-echo: #8e44ad;
+-  --w-sda: #2563eb;
+-  --w-scl: #ffffff;
+-  --w-bat: #c2410c;
+-  --w-edge: #3a4540;
+-  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+-  --font-mono: "IBM Plex Mono", Consolas, "Courier New", monospace;
+-  color-scheme: light;
+-}
+-@media (prefers-color-scheme: dark) {
+-  :root:not([data-theme="light"]) {
+-    --bg: #111613; --surface: #182019; --ink: #e5ece7; --muted: #9aa8a0; --line: #2c3730;
+-    --accent: #5cc893; --accent-soft: #1d3327; --warn: #f0a070; --warn-soft: #3a2518;
+-    --code-bg: #1f2923; --pcb: #234836; --pcb-ink: #e8f2ec;
+-    --rail-plus: #4a2626; --rail-minus: #26324a;
+-    --w-gnd: #111111; --w-3v3: #ef4b4b; --w-trig: #ffa94d; --w-echo: #b57edc; --w-sda: #5b8cff; --w-scl: #f4f4f4; --w-bat: #fb923c; --w-edge: #8a978f;
+-    color-scheme: dark;
+-  }
+-}
+-:root[data-theme="dark"] {
+-  --bg: #111613; --surface: #182019; --ink: #e5ece7; --muted: #9aa8a0; --line: #2c3730;
+-  --accent: #5cc893; --accent-soft: #1d3327; --warn: #f0a070; --warn-soft: #3a2518;
+-  --code-bg: #1f2923; --pcb: #234836; --pcb-ink: #e8f2ec;
+-  --rail-plus: #4a2626; --rail-minus: #26324a;
+-  --w-gnd: #111111; --w-3v3: #ef4b4b; --w-trig: #ffa94d; --w-echo: #b57edc; --w-sda: #5b8cff; --w-scl: #f4f4f4; --w-bat: #fb923c; --w-edge: #8a978f;
+-  color-scheme: dark;
+-}
+-
+-* { box-sizing: border-box; }
+-body {
+-  background: var(--bg); color: var(--ink);
+-  font-family: var(--font-body); font-size: 16px; line-height: 1.6;
+-  padding-left: max(16px, env(safe-area-inset-left, 0px));
+-  padding-right: max(16px, env(safe-area-inset-right, 0px));
+-}
+-.wrap { max-width: 1120px; margin: 0 auto; display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 48px; padding-block: 40px 80px; }
+-nav.toc { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 24px); align-self: start; font-size: 14px; }
+-nav.toc .label { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin-bottom: 8px; }
+-nav.toc ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; counter-reset: s -1; }
+-nav.toc li { counter-increment: s; }
+-nav.toc a { display: flex; gap: 10px; padding: 4px 8px; border-radius: 6px; color: var(--ink); text-decoration: none; }
+-nav.toc a::before { content: counter(s); font-family: var(--font-mono); color: var(--muted); min-width: 1.4em; }
+-nav.toc a:hover, nav.toc a:focus-visible { background: var(--accent-soft); outline: none; }
+-nav.toc .progress { margin-top: 16px; font-size: 13px; color: var(--muted); }
+-nav.toc .bar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; margin-top: 6px; }
+-nav.toc .bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .3s; }
+-nav.toc .other { margin-top: 14px; font-size: 13px; }
+-
+-main { min-width: 0; }
+-header.intro { margin-bottom: 40px; }
+-header.intro .eyebrow { font-family: var(--font-mono); font-size: 13px; color: var(--accent); letter-spacing: .04em; }
+-h1 { font-size: clamp(30px, 5vw, 42px); line-height: 1.15; margin: 8px 0 16px; text-wrap: balance; font-weight: 700; }
+-header.intro p { max-width: 65ch; color: var(--muted); font-size: 18px; margin: 0 0 10px; }
+-
+-section.stage { border-top: 1px solid var(--line); padding-block: 36px 8px; scroll-margin-top: 16px; }
+-.stage-head { display: flex; align-items: baseline; gap: 14px; margin-bottom: 12px; flex-wrap: wrap; }
+-.stage-no { font-family: var(--font-mono); font-size: 14px; font-weight: 600; color: var(--accent); background: var(--accent-soft); padding: 2px 9px; border-radius: 5px; }
+-h2 { font-size: 26px; line-height: 1.25; margin: 0; text-wrap: balance; }
+-h3 { font-size: 18px; margin: 28px 0 8px; }
+-p, li { max-width: 68ch; }
+-.time { font-size: 13px; color: var(--muted); }
+-a { color: var(--accent); }
+-code, kbd, .mono { font-family: var(--font-mono); font-size: .9em; }
+-code { background: var(--code-bg); padding: 1px 6px; border-radius: 4px; }
+-kbd { border: 1px solid var(--line); border-bottom-width: 2px; padding: 0 6px; border-radius: 4px; background: var(--surface); }
+-pre { background: var(--code-bg); padding: 14px 16px; border-radius: 8px; overflow-x: auto; font-family: var(--font-mono); font-size: 14px; line-height: 1.5; margin: 12px 0; }
+-pre code { background: none; padding: 0; }
+-
+-.callout { border-left: 4px solid var(--accent); background: var(--accent-soft); padding: 12px 16px; border-radius: 0 8px 8px 0; margin: 16px 0; max-width: 72ch; }
+-.callout.warn { border-color: var(--warn); background: var(--warn-soft); }
+-.callout strong:first-child { display: block; margin-bottom: 2px; }
+-.callout p { margin: 4px 0; }
+-
+-.table-box { overflow-x: auto; margin: 14px 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+-table { border-collapse: collapse; width: 100%; font-size: 15px; }
+-th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+-th { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; background: var(--code-bg); }
+-tr:last-child td { border-bottom: 0; }
+-td.num { font-family: var(--font-mono); color: var(--muted); width: 2.5em; font-variant-numeric: tabular-nums; }
+-
+-.wire { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+-.wire::before { content: ""; width: 26px; height: 8px; border-radius: 4px; background: var(--c); border: 1.5px solid var(--w-edge); }
+-
+-.steps { list-style: none; padding: 0; margin: 12px 0; display: grid; gap: 10px; counter-reset: st; }
+-.steps > li { counter-increment: st; display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 10px; align-items: start; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+-.steps > li > input { width: 20px; height: 20px; margin: 3px 0 0; accent-color: var(--accent); cursor: pointer; }
+-.steps > li > div { min-width: 0; }
+-.steps > li > div > :first-child { margin-top: 0; }
+-.steps > li > div > :last-child { margin-bottom: 0; }
+-.steps > li.done { opacity: .6; }
+-.steps > li.done > div > b:first-child { text-decoration: line-through; }
+-
+-.figure { margin: 18px 0; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px; overflow-x: auto; }
+-.figure svg { display: block; width: 100%; height: auto; min-width: 560px; }
+-.figure figcaption, .figcap { font-size: 13px; color: var(--muted); margin-top: 8px; }
+-
+-.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin: 14px 0; }
+-.card { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; min-width: 0; }
+-.card h4 { margin: 0 0 4px; font-size: 16px; }
+-.card p { margin: 0; color: var(--muted); font-size: 15px; }
+-.tag { display: inline-block; font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 10px; background: var(--accent-soft); color: var(--accent); margin-left: 6px; vertical-align: 2px; }
+-.tag.no { background: var(--code-bg); color: var(--muted); }
+-
+-dl.gloss { display: grid; grid-template-columns: minmax(110px, max-content) minmax(0, 1fr); gap: 6px 18px; margin: 12px 0; }
+-dl.gloss dt { font-weight: 600; font-family: var(--font-mono); font-size: 15px; }
+-dl.gloss dd { margin: 0; color: var(--ink); }
+-
+-/* SVG theming */
+-.svg-text { fill: var(--ink); font-family: var(--font-mono); font-size: 13px; }
+-.svg-muted { fill: var(--muted); font-family: var(--font-body); font-size: 12px; }
+-.svg-label { fill: var(--ink); font-family: var(--font-body); font-size: 14px; font-weight: 600; }
+-.pcb { fill: var(--pcb); }
+-.pcb-text { fill: var(--pcb-ink); font-family: var(--font-mono); font-size: 12px; }
+-.pcb-dim { fill: var(--pcb-ink); opacity: .45; font-family: var(--font-mono); font-size: 12px; }
+-.box { fill: var(--surface); stroke: var(--ink); stroke-width: 1.5; }
+-.mod-blue { fill: #1e4fa0; }
+-.mod-teal { fill: #137a86; }
+-.mod-text { fill: #ffffff; font-family: var(--font-mono); font-size: 12px; }
+-.pin { fill: #c9a227; stroke: #7a5f10; stroke-width: 1; }
+-.pin-dim { fill: #8f9a94; opacity: .5; }
+-.wire-edge { fill: none; stroke: var(--w-edge); stroke-width: 7; stroke-linecap: round; stroke-linejoin: round; }
+-.wire-core { fill: none; stroke-width: 4.5; stroke-linecap: round; stroke-linejoin: round; }
+-.end { stroke: var(--w-edge); stroke-width: 1.5; }
+-.rail-p { fill: var(--rail-plus); }
+-.rail-m { fill: var(--rail-minus); }
+-.tank { fill: none; stroke: var(--ink); stroke-width: 2; }
+-.water { fill: #3b82f6; opacity: .35; }
+-.beam { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 5 5; }
+-
+-@media (max-width: 860px) {
+-  .wrap { grid-template-columns: minmax(0, 1fr); gap: 24px; padding-block: 24px 64px; }
+-  nav.toc { position: static; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+-  nav.toc ol { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
+-}
+-@media (max-width: 480px) {
+-  dl.gloss { grid-template-columns: minmax(0, 1fr); }
+-  dl.gloss dd { margin-bottom: 8px; }
+-  h2 { font-size: 22px; }
+-}
+-@media (prefers-reduced-motion: reduce) { * { transition: none !important; scroll-behavior: auto !important; } }
+-html { scroll-behavior: smooth; }
+-</style>
+-
+-<div class="wrap">
+-<nav class="toc" aria-label="Contents">
+-  <div class="label">Stages</div>
+-  <ol>
+-    <li><a href="#start">What you have</a></li>
+-    <li><a href="#how">How it measures</a></li>
+-    <li><a href="#python">Python on the laptop</a></li>
+-    <li><a href="#phone">Set up the phone</a></li>
+-    <li><a href="#network">Hotspot and test picture</a></li>
+-    <li><a href="#home">Try it at home first</a></li>
+-    <li><a href="#mount">Mount the phone</a></li>
+-    <li><a href="#calibrate">Calibrate with markers</a></li>
+-    <li><a href="#run">Run the measuring</a></li>
+-    <li><a href="#main">Check the main unit hears it</a></li>
+-    <li><a href="#accuracy">Measure its accuracy</a></li>
+-    <li><a href="#everyday">Every time after</a></li>
+-    <li><a href="#trouble">When something's wrong</a></li>
+-    <li><a href="#limits">Limits and safety</a></li>
+-  </ol>
+-  <div class="progress"><span id="progText">0 of 0 steps done</span><div class="bar"><i id="progBar"></i></div></div>
+-  <div class="other">Other guides: <a href="build-guide.html">main unit</a> · <a href="health-guide.html">health unit</a></div>
+-</nav>
+-
+-<main>
+-<header class="intro">
+-  <div class="eyebrow">Narrow Road Navigation · camera unit</div>
+-  <h1>Measuring road width with your phone's camera</h1>
+-  <p>Your phone films the road ahead; a program on the laptop turns the picture into metres and tells the main unit how wide the road is. Nothing to wire and nothing to upload to an ESP32.</p>
+-  <p>Tick each step as you finish it; your ticks are remembered in this browser. If a step doesn't turn out as described, stop there and send Claude what the terminal printed, or the picture <code>calibration-check.png</code>.</p>
+-</header>
+-
+-<!-- 0 -->
+-<section class="stage" id="start">
+-  <div class="stage-head"><span class="stage-no">0</span><h2>What you have, and what each part does</h2></div>
+-  <div class="grid2">
+-    <div class="card"><h4>Android phone <span class="tag">IP Webcam app</span></h4><p>Films the road and sends the video over Wi-Fi. The same phone can also be the hotspot.</p></div>
+-    <div class="card"><h4>Laptop <span class="tag">runs width.py</span></h4><p>Reads the video, finds the two sides of the road in each picture, works out the width in metres and broadcasts it.</p></div>
+-    <div class="card"><h4>Main unit <span class="tag no">already done</span></h4><p>Hears each width, places it on the map a few metres ahead of the car, and spots narrow stretches.</p></div>
+-    <div class="card"><h4>calibration.json <span class="tag no">made in stage 7</span></h4><p>The camera's only setting: how pixels in the picture map onto metres on the ground.</p></div>
+-  </div>
+-  <h3>You also need</h3>
+-  <ul>
+-    <li>A <b>phone holder</b> for the dashboard or windscreen that holds the phone firmly.</li>
+-    <li>A <b>tape measure</b> (at least 5 m) and <b>4 markers</b>: stones, bricks, chalk crosses or tape.</li>
+-    <li>A <b>phone charger</b> for the car: the camera and hotspot together drain the battery fast.</li>
+-    <li>A <b>helper</b> for the drive: someone other than the driver watches the laptop.</li>
+-  </ul>
+-</section>
+-
+-<!-- 1 -->
+-<section class="stage" id="how">
+-  <div class="stage-head"><span class="stage-no">1</span><h2>How it measures</h2></div>
+-  <figure class="figure">
+-    <svg viewBox="0 0 860 330" role="img" aria-label="The phone sees the road in perspective. On the rows showing the ground 5, 6 and 7 metres ahead, the program starts in the middle of the road and moves left and right until the picture changes from road to wall. The two edge points become metres using the calibration.">
+-      <rect x="20" y="20" width="420" height="290" rx="6" fill="#cfd6dc"/>
+-      <polygon points="20,310 175,120 285,120 440,310" fill="#5b6168"/>
+-      <polygon points="20,310 20,60 175,120" fill="#d9c7a3"/>
+-      <polygon points="440,310 440,60 285,120" fill="#d9c7a3"/>
+-      <rect x="40" y="150" width="30" height="70" fill="#7a5c3a" opacity=".7"/>
+-      <rect x="390" y="140" width="28" height="80" fill="#7a5c3a" opacity=".7"/>
+-      <g stroke="#ffd43b" stroke-width="2.5">
+-        <line x1="148" y1="152" x2="312" y2="152"/>
+-        <line x1="128" y1="176" x2="332" y2="176"/>
+-        <line x1="104" y1="205" x2="356" y2="205"/>
+-      </g>
+-      <g fill="#ff4d4f"><circle cx="148" cy="152" r="5"/><circle cx="312" cy="152" r="5"/><circle cx="128" cy="176" r="5"/><circle cx="332" cy="176" r="5"/><circle cx="104" cy="205" r="5"/><circle cx="356" cy="205" r="5"/></g>
+-      <g fill="#40c057"><circle cx="230" cy="152" r="4"/><circle cx="230" cy="176" r="4"/><circle cx="230" cy="205" r="4"/></g>
+-      <text x="450" y="157" class="svg-muted">7 m ahead</text>
+-      <text x="450" y="181" class="svg-muted">6 m ahead</text>
+-      <text x="450" y="210" class="svg-muted">5 m ahead</text>
+-      <text x="230" y="300" text-anchor="middle" class="mod-text" style="font-size:13px">what the phone sees</text>
+-      <text x="560" y="60" class="svg-label">1. Pick three rows</text>
+-      <text x="560" y="78" class="svg-muted">the ground 5, 6 and 7 m ahead</text>
+-      <text x="560" y="112" class="svg-label">2. Start in the middle (green)</text>
+-      <text x="560" y="130" class="svg-muted">that patch is "road"</text>
+-      <text x="560" y="164" class="svg-label">3. Scan left and right</text>
+-      <text x="560" y="182" class="svg-muted">until it stops looking like road (red)</text>
+-      <text x="560" y="216" class="svg-label">4. Pixels → metres</text>
+-      <text x="560" y="234" class="svg-muted">using calibration.json</text>
+-      <text x="560" y="268" class="svg-label">5. Middle of the three rows</text>
+-      <text x="560" y="286" class="svg-muted">then the middle of the last 5 pictures</text>
+-    </svg>
+-    <figcaption>If a scan reaches the edge of the picture without finding a side, the road is wider than the camera can see, so it reports "wide": certainly not narrow.</figcaption>
+-  </figure>
+-  <p>Five times a second the laptop broadcasts on the hotspot, exactly like the other units:</p>
+-<pre><code>{"type":"width","width":3.2,"wide":false,"distance":6.0,"confidence":1.0}</code></pre>
+-  <p>The main unit places each reading 6 m ahead of the car on the map. When readings say <b>4 m or less along at least 25 m</b> (70% of the readings), it sends that stretch to the server as a <b>narrow road suggestion</b>, and the admin approves or rejects it on the website as usual.</p>
+-  <dl class="gloss">
+-    <dt>Calibration</dt><dd>Teaching the program how big things are: you put 4 markers a known distance apart and click them in the picture.</dd>
+-    <dt>Homography</dt><dd>The maths that turns a pixel into a point on flat ground. calibration.json holds it.</dd>
+-    <dt>Confidence</dt><dd>0 to 1: how many of the three rows found both sides. 1.0 means all three agreed.</dd>
+-    <dt>Wide</dt><dd>At least one side is outside the picture: wider than the camera can see.</dd>
+-  </dl>
+-</section>
+-
+-<!-- 2 -->
+-<section class="stage" id="python">
+-  <div class="stage-head"><span class="stage-no">2</span><h2>Python on the laptop</h2><span class="time">5 minutes, once</span></div>
+-  <ol class="steps">
+-    <li><input type="checkbox" id="c-py-check"><div><b>Check Python.</b> In VS Code's terminal type <code>python --version</code>. It must say <b>3.10 or newer</b> (yours has 3.13).</div></li>
+-    <li><input type="checkbox" id="c-py-folder"><div><b>Go to the camera folder:</b>
+-<pre><code>cd D:\allen\narrow-road-hardware\narrow-road-hardware\camera-unit\python</code></pre>
+-      <p>Every camera command in this guide runs from this folder.</p></div></li>
+-    <li><input type="checkbox" id="c-py-install"><div><b>Install the two libraries</b> (OpenCV for pictures, numpy for maths):
+-<pre><code>pip install -r requirements.txt</code></pre>
+-      <p>Yours are already installed (OpenCV 4.12, numpy 2.2); running it again does no harm.</p></div></li>
+-    <li><input type="checkbox" id="c-py-test"><div><b>Run the built-in test.</b>
+-<pre><code>python tests/test_width.py</code></pre>
+-      <p>It draws pretend lanes of 2.5 to 6 m and measures them. It should end with <span class="mono">All passed</span>, each lane within about 10 cm.</p></div></li>
+-  </ol>
+-</section>
+-
+-<!-- 3 -->
+-<section class="stage" id="phone">
+-  <div class="stage-head"><span class="stage-no">3</span><h2>Set up the phone</h2><span class="time">5 minutes</span></div>
+-  <ol class="steps">
+-    <li><input type="checkbox" id="c-ph-install"><div><b>Install "IP Webcam"</b> from the Play Store (by Pavel Khlebovich, free). An iPhone can use <b>DroidCam</b> instead: the address ends in <code>:4747/video</code>.</div></li>
+-    <li><input type="checkbox" id="c-ph-res"><div><b>Set the picture size.</b> Open the app → <b>Video preferences</b> → <b>Video resolution</b> → <b>640×480</b>.
+-      <p>The program shrinks every picture to 320×240 anyway, so bigger is no better, just slower over Wi-Fi.</p></div></li>
+-    <li><input type="checkbox" id="c-ph-orient"><div><b>Landscape.</b> Video preferences → <b>Video orientation</b> → <b>Landscape</b>. The phone will lie sideways in its holder.</div></li>
+-    <li><input type="checkbox" id="c-ph-start"><div><b>Scroll to the bottom and tap "Start server".</b>
+-      <p>The camera picture appears with an address at the bottom, such as <code>http://10.40.78.1:8080</code>. Write it down: it's <b>YOUR-PHONE</b> in the commands below.</p></div></li>
+-  </ol>
+-  <div class="callout"><strong>Keep the screen from switching off</strong>
+-    <p>In IP Webcam's <b>Power management</b>, turn on "Prevent phone from going to sleep". Otherwise the video stops when the screen turns off.</p></div>
+-</section>
+-
+-<!-- 4 -->
+-<section class="stage" id="network">
+-  <div class="stage-head"><span class="stage-no">4</span><h2>Hotspot and a test picture</h2></div>
+-  <ol class="steps">
+-    <li><input type="checkbox" id="c-net-hotspot"><div><b>Turn on the phone's hotspot</b>, the same one the main unit uses.</div></li>
+-    <li><input type="checkbox" id="c-net-laptop"><div><b>Connect the laptop to that hotspot.</b>
+-      <p>This matters: the laptop must be on the <b>same hotspot</b> as the ESP32s, or the widths never reach them. Your home Wi-Fi won't work for this.</p></div></li>
+-    <li><input type="checkbox" id="c-net-chrome"><div><b>Open YOUR-PHONE's address in Chrome</b> on the laptop, for example <code>http://10.40.78.1:8080</code>. IP Webcam's page shows the live picture. If it does, the laptop can see the phone.
+-      <p>If the address changed after you turned on the hotspot, use the new one the app shows.</p></div></li>
+-    <li><input type="checkbox" id="c-net-firewall"><div><b>The first time you run a camera command,</b> Windows may ask whether Python can use the network. Tick <b>Private networks</b> and click <b>Allow</b>.</div></li>
+-  </ol>
+-</section>
+-
+-<!-- 5 -->
+-<section class="stage" id="home">
+-  <div class="stage-head"><span class="stage-no">5</span><h2>Try it at home first</h2><span class="time">15 minutes, optional</span></div>
+-  <p>A corridor, a passage between two walls, or a driveway works as a small "road". Because it's smaller, use a smaller marker rectangle and measure closer:</p>
+-  <ol class="steps">
+-    <li><input type="checkbox" id="c-home-place"><div><b>Hold the phone about 1 m high,</b> on a stack of books or a tripod, looking along the corridor and slightly down.</div></li>
+-    <li><input type="checkbox" id="c-home-markers"><div><b>Put 4 markers on the floor:</b> 1 m apart side to side, at 2 m and 4 m from the phone, centred in front of it.</div></li>
+-    <li><input type="checkbox" id="c-home-cal"><div><b>Calibrate</b> for that rectangle (1 m wide, from 2 to 4 m):
+-<pre><code>python calibrate.py --source http://YOUR-PHONE:8080/video --rect 1,2,4 --out home.json</code></pre>
+-      <p>Click the markers as in stage 7, then press <kbd>Enter</kbd>.</p></div></li>
+-    <li><input type="checkbox" id="c-home-run"><div><b>Measure 2.5 to 3.5 m away:</b>
+-<pre><code>python width.py --source http://YOUR-PHONE:8080/video --calibration home.json --distances 2.5,3,3.5</code></pre>
+-      <p>Compare the number with the corridor's real width from the tape measure. Press <kbd>q</kbd> in the window to stop.</p></div></li>
+-  </ol>
+-  <p>This uses its own file, <code>home.json</code>, so it doesn't spoil the car's calibration later.</p>
+-</section>
+-
+-<!-- 6 -->
+-<section class="stage" id="mount">
+-  <div class="stage-head"><span class="stage-no">6</span><h2>Mount the phone in the car</h2></div>
+-  <ol class="steps">
+-    <li><input type="checkbox" id="c-mt-centre"><div><b>Centred, sideways, firm.</b> In the holder, in the middle of the windscreen or dashboard, so the camera is in line with the middle of the car.</div></li>
+-    <li><input type="checkbox" id="c-mt-aim"><div><b>Looking straight ahead and slightly down.</b> On IP Webcam's screen, the road 4 to 8 m ahead should fill the <b>lower half</b> of the picture, and the bonnet should only just show, if at all.</div></li>
+-    <li><input type="checkbox" id="c-mt-clean"><div><b>Wipe the windscreen</b> in front of the lens, and keep the driver's view clear.</div></li>
+-  </ol>
+-  <div class="callout warn"><strong>Once calibrated, it mustn't move</strong>
+-    <p>Even a small knock changes which pixel is 6 m ahead. If the phone moves, calibrate again (stage 7). A mark on the holder helps you put it back in the same place.</p></div>
+-</section>
+-
+-<!-- 7 -->
+-<section class="stage" id="calibrate">
+-  <div class="stage-head"><span class="stage-no">7</span><h2>Calibrate with markers</h2><span class="time">15 minutes, once</span></div>
+-  <figure class="figure">
+-    <svg viewBox="0 0 700 330" role="img" aria-label="Top view: four markers form a rectangle 2 metres wide, from 4 to 8 metres in front of the camera, centred on the car">
+-      <rect x="290" y="250" width="120" height="70" rx="12" class="box"/>
+-      <text x="350" y="290" text-anchor="middle" class="svg-label">car</text>
+-      <circle cx="350" cy="252" r="6" fill="var(--accent)"/>
+-      <text x="362" y="246" class="svg-muted">phone</text>
+-      <line x1="350" y1="250" x2="350" y2="30" class="beam"/>
+-      <rect x="290" y="40" width="120" height="120" fill="none" stroke="var(--accent)" stroke-width="2" stroke-dasharray="6 4"/>
+-      <g class="svg-text" font-weight="600">
+-        <text x="270" y="166" text-anchor="end">1 near-left</text>
+-        <text x="430" y="166">2 near-right</text>
+-        <text x="430" y="44">3 far-right</text>
+-        <text x="270" y="44" text-anchor="end">4 far-left</text>
+-      </g>
+-      <g fill="#ff4d4f"><circle cx="290" cy="160" r="7"/><circle cx="410" cy="160" r="7"/><circle cx="410" cy="40" r="7"/><circle cx="290" cy="40" r="7"/></g>
+-      <line x1="290" y1="185" x2="410" y2="185" stroke="var(--ink)" stroke-width="1.5"/>
+-      <text x="350" y="202" text-anchor="middle" class="svg-muted">2 m</text>
+-      <line x1="560" y1="250" x2="560" y2="160" stroke="var(--ink)" stroke-width="1.5"/>
+-      <text x="570" y="210" class="svg-muted">4 m to the near pair</text>
+-      <line x1="620" y1="250" x2="620" y2="40" stroke="var(--ink)" stroke-width="1.5"/>
+-      <text x="630" y="120" class="svg-muted">8 m to the far pair</text>
+-      <text x="80" y="290" class="svg-muted">Measure along the ground</text>
+-      <text x="80" y="306" class="svg-muted">from directly below the phone</text>
+-    </svg>
+-    <figcaption>Seen from above. The numbers are the order you click them in.</figcaption>
+-  </figure>
+-  <ol class="steps">
+-    <li><input type="checkbox" id="c-cal-place"><div><b>Park on flat, open ground</b> (an empty car park, a quiet road) and place the 4 markers as in the picture.
+-      <p>Find the point on the ground directly under the phone. Measure 4 m and 8 m straight ahead from it, along the car's centre line. At each distance, put one marker 1 m to the left and one 1 m to the right. Markers that stand out from the ground (white on dark tarmac) are easiest to click.</p></div></li>
+-    <li><input type="checkbox" id="c-cal-run"><div><b>Run the calibration</b> from the <code>camera-unit\python</code> folder:
+-<pre><code>python calibrate.py --source http://YOUR-PHONE:8080/video</code></pre></div></li>
+-    <li><input type="checkbox" id="c-cal-click"><div><b>Click the 4 markers in order:</b> near-left, near-right, far-right, far-left. The window says which one is next and puts a red cross on each. Made a mistake? Press <kbd>r</kbd> to start again.</div></li>
+-    <li><input type="checkbox" id="c-cal-save"><div><b>Press <kbd>Enter</kbd>.</b> It prints:
+-<pre><code>Saved calibration.json
+-...
+-On this picture: more than 5.40 m wide
+-Saved calibration-check.png with the measurement marked</code></pre>
+-      <p>The last lines are its first measurement, on the calibration picture itself. Open <code>calibration-check.png</code>: red dots should sit on the sides of the road.</p></div></li>
+-  </ol>
+-  <p class="figcap">Ignore the line about <code>CAM_IMAGE_TO_GROUND</code>: that's for an ESP32-CAM, not the phone.</p>
+-</section>
+-
+-<!-- 8 -->
+-<section class="stage" id="run">
+-  <div class="stage-head"><span class="stage-no">8</span><h2>Run the measuring</h2></div>
+-  <ol class="steps">
+-    <li><input type="checkbox" id="c-run-start"><div><b>Start it:</b>
+-<pre><code>python width.py --source http://YOUR-PHONE:8080/video</code></pre>
+-      <p>It prints <span class="mono">Measuring; sending to &lt;broadcast&gt;:4210</span>, then a line every second:</p>
+-<pre><code>3.12 m  confidence 1.00  NARROW
+->6.40 m  confidence 0.67  wide
+-no reading: is the road 5-7 m ahead in view?</code></pre></div></li>
+-    <li><input type="checkbox" id="c-run-window"><div><b>Read the window.</b> It shows the picture with:
+-      <ul>
+-        <li>a <b>green dot</b>: the middle of the road, where each scan starts</li>
+-        <li><b>red dots</b>: the sides it found</li>
+-        <li><b>orange dots</b>: the scan reached the edge of the picture (road wider than the view)</li>
+-        <li>the width at the top: <b>amber</b> when 4 m or less (narrow), green otherwise</li>
+-      </ul></div></li>
+-    <li><input type="checkbox" id="c-run-keys"><div><b>Keys:</b> <kbd>s</kbd> saves the current picture as <code>road-….png</code> (useful for your report and for asking Claude about a bad reading); <kbd>q</kbd> stops.</div></li>
+-  </ol>
+-  <div class="callout"><strong>While driving, no window</strong>
+-    <p>Add <code>--no-window</code> to save the laptop's battery once you trust it: <code>python width.py --source http://YOUR-PHONE:8080/video --no-window</code>. Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop.</p></div>
+-</section>
+-
+-<!-- 9 -->
+-<section class="stage" id="main">
+-  <div class="stage-head"><span class="stage-no">9</span><h2>Check the main unit hears it</h2></div>
+-  <ol class="steps">
+-    <li><input type="checkbox" id="c-main-monitor"><div><b>Power the main unit</b> and open its Monitor (PlatformIO → main-unit → esp32dev → Monitor). Its status line now ends with:
+-<pre><code>[Status] server: connected VEHICLE_009 | GPS: fix, 8 sats ... | camera: 3.1 m, 0s ago</code></pre>
+-      <p><code>&gt;6.4 m</code> means wide. If there's no <span class="mono">camera:</span> part, the laptop isn't on the same hotspot.</p></div></li>
+-    <li><input type="checkbox" id="c-main-narrow"><div><b>A narrow stretch found</b> while driving shows as:
+-<pre><code>[Narrow] Found a narrow road: 3.2 m wide along 31 m
+-[Server] Narrow road suggested; review it on the admin page</code></pre>
+-      <p>Open the website's admin page to approve or reject it.</p></div></li>
+-  </ol>
+-  <div class="callout"><strong>It needs a GPS fix</strong>
+-    <p>The main unit only places widths on the map while its GPS has a fix. Indoors, the camera part still prints, but no suggestions are made.</p></div>
+-</section>
+-
+-<!-- 10 -->
+-<section class="stage" id="accuracy">
+-  <div class="stage-head"><span class="stage-no">10</span><h2>Measure its accuracy (for your report)</h2></div>
+-  <p>Stop in 10 to 15 different lanes. In each, measure the real width with the tape, at about 6 m in front of the car, and write down what the camera says (press <kbd>s</kbd> to keep the picture).</p>
+-  <div class="table-box"><table>
+-    <thead><tr><th>#</th><th>Place</th><th>Tape (m)</th><th>Camera (m)</th><th>Error (m)</th></tr></thead>
+-    <tbody>
+-      <tr><td class="num">1</td><td>e.g. lane behind college</td><td class="mono">3.10</td><td class="mono">3.02</td><td class="mono">−0.08</td></tr>
+-      <tr><td class="num">2</td><td></td><td></td><td></td><td></td></tr>
+-      <tr><td class="num">3</td><td></td><td></td><td></td><td></td></tr>
+-    </tbody>
+-  </table></div>
+-  <p><b>Average error</b> = the average of the error column, ignoring minus signs. "Within 15 cm on 12 of 15 lanes" is the kind of result to report. Note where it went wrong (shadows, parked bikes, painted lines): that's useful too.</p>
+-</section>
+-
+-<!-- 11 -->
+-<section class="stage" id="everyday">
+-  <div class="stage-head"><span class="stage-no">11</span><h2>Every time after the first setup</h2></div>
+-  <ol class="steps">
+-    <li><input type="checkbox" id="c-day-hotspot"><div><b>Phone:</b> hotspot on, phone in its holder in the same place, IP Webcam → <b>Start server</b>.</div></li>
+-    <li><input type="checkbox" id="c-day-laptop"><div><b>Laptop:</b> join the hotspot, then in VS Code's terminal:
+-<pre><code>cd D:\allen\narrow-road-hardware\narrow-road-hardware\camera-unit\python
+-python width.py --source http://YOUR-PHONE:8080/video</code></pre></div></li>
+-    <li><input type="checkbox" id="c-day-main"><div><b>Main unit:</b> give it power. It hears the camera within a second.</div></li>
+-  </ol>
+-  <p>No calibration again unless the phone's position changed.</p>
+-</section>
+-
+-<!-- 12 -->
+-<section class="stage" id="trouble">
+-  <div class="stage-head"><span class="stage-no">12</span><h2>When something's wrong</h2></div>
+-  <div class="table-box"><table>
+-    <thead><tr><th>What happens</th><th>Most likely cause</th><th>Fix</th></tr></thead>
+-    <tbody>
+-      <tr><td><span class="mono">Can't open http://… yet; will keep trying</span></td><td>Wrong address, IP Webcam not started, or the laptop is on a different Wi-Fi</td><td>Check the address in the app, tap Start server, join the hotspot. Test the address in Chrome first</td></tr>
+-      <tr><td><span class="mono">No calibration.json: run calibrate.py first</span></td><td>Not calibrated yet, or running from the wrong folder</td><td><code>cd</code> into <code>camera-unit\python</code>; do stage 7</td></tr>
+-      <tr><td><span class="mono">Warning: camera gives 1280x720 but calibration is 320x240</span></td><td>The phone's picture size changed after calibrating</td><td>Set IP Webcam to 640×480 again, or calibrate again with the new size</td></tr>
+-      <tr><td><span class="mono">no reading</span> all the time</td><td>The road 5–7 m ahead isn't in view</td><td>Tilt the phone down a little, then calibrate again</td></tr>
+-      <tr><td>Width far too small</td><td>A shadow, a parked vehicle, a person, or a painted line looks like the road's side</td><td>Normal now and then: the main unit needs 25 m of narrow readings, and the admin reviews every suggestion</td></tr>
+-      <tr><td>Every width off by the same amount</td><td>Markers measured wrongly, or the phone moved</td><td>Calibrate again, measuring carefully from directly below the phone</td></tr>
+-      <tr><td>Main unit shows no <span class="mono">camera:</span></td><td>Laptop not on the same hotspot, or Windows blocked Python</td><td>Join the hotspot; allow Python on Private networks in Windows Firewall</td></tr>
+-      <tr><td>Video freezes</td><td>The phone's screen switched off</td><td>IP Webcam → Power management → Prevent phone from going to sleep</td></tr>
+-    </tbody>
+-  </table></div>
+-</section>
+-
+-<!-- 13 -->
+-<section class="stage" id="limits">
+-  <div class="stage-head"><span class="stage-no">13</span><h2>Limits and safety</h2></div>
+-  <div class="callout warn"><strong>The driver never touches the laptop or phone</strong>
+-    <p>A passenger watches the readings. Set everything up before you drive, and mount the phone where it doesn't block the driver's view.</p></div>
+-  <h3>What it does well, and where it struggles</h3>
+-  <div class="table-box"><table>
+-    <thead><tr><th>Situation</th><th>How it does</th></tr></thead>
+-    <tbody>
+-      <tr><td>Narrow lanes between walls or buildings (the main use)</td><td>Good: within about 10 cm in tests</td></tr>
+-      <tr><td>A tree shadow across part of the road</td><td>Good: it uses the middle of three rows, so one shadowed row doesn't matter</td></tr>
+-      <tr><td>Wide open roads</td><td>Says "wide", which is right: they're not narrow</td></tr>
+-      <tr><td><b>Wide roads with painted white lines</b></td><td><b>Weak:</b> it can take the line for the road's side and read too narrow (a 7 m road read as 4.4 to 5.2 m in tests). The main unit's 25 m rule and the admin review catch most of these</td></tr>
+-      <tr><td>Parked vehicles, people, animals in the lane</td><td>Reads too narrow while they're in view</td></tr>
+-      <tr><td>Night, heavy rain, fog, glare from a low sun</td><td>Unreliable: use it in daylight</td></tr>
+-      <tr><td>A lane edged by open ground the same colour as the road</td><td>Hard to see the side: may read wide</td></tr>
+-    </tbody>
+-  </table></div>
+-  <p>These are worth stating honestly in your report, next to your accuracy table.</p>
+-</section>
+-</main>
+-</div>
+-
+-<script>
+-(function () {
+-    // Checklist progress, remembered per browser
+-  const boxes = Array.from(document.querySelectorAll(".steps input[type=checkbox]"));
+-  const KEY = "nr-camera-guide";
+-  let saved = {};
+-  try { saved = JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch (e) { saved = {}; }
+-  const text = document.getElementById("progText"), bar = document.getElementById("progBar");
+-  function refresh() {
+-    let n = 0;
+-    boxes.forEach((b) => { b.closest("li").classList.toggle("done", b.checked); if (b.checked) n++; });
+-    text.textContent = `${n} of ${boxes.length} steps done`;
+-    bar.style.width = (boxes.length ? (100 * n / boxes.length) : 0) + "%";
+-  }
+-  boxes.forEach((b) => {
+-    b.checked = !!saved[b.id];
+-    b.setAttribute("aria-label", "Done");
+-    b.addEventListener("change", () => {
+-      saved[b.id] = b.checked;
+-      try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) {}
+-      refresh();
+-    });
+-  });
+-  refresh();
+-})();
+-</script>
+diff --git a/docs/health-guide.html b/docs/health-guide.html
+index 5d32e75..ef27e1f 100644
+--- a/docs/health-guide.html
++++ b/docs/health-guide.html
+@@ -189,7 +189,7 @@ html { scroll-behavior: smooth; }
+     <li><a href="#safety">Safety</a></li>
+   </ol>
+   <div class="progress"><span id="progText">0 of 0 steps done</span><div class="bar"><i id="progBar"></i></div></div>
+-  <div class="other">Other guides: <a href="build-guide.html">main unit</a> · <a href="camera-guide.html">camera</a></div>
++  <div class="other">Other guides: <a href="build-guide.html">main unit</a></div>
+ </nav>
+ 
+ <main>
+diff --git a/health-unit/include/config.h b/health-unit/include/config.h
+index 4e2ea13..7eb815c 100644
+--- a/health-unit/include/config.h
++++ b/health-unit/include/config.h
+@@ -27,5 +27,5 @@
+ #define BATTERY_LOW_PERCENT 20
+ 
+ // ── Sending ─────────────────────────────────────────────────────────────────
+-#define UDP_PORT 4210          // the same port the camera uses
++#define UDP_PORT 4210          // the car screen listens on this port (LOCAL_UDP_PORT in its config.h)
+ #define SEND_INTERVAL_MS 1000
+diff --git a/health-unit/src/main.cpp b/health-unit/src/main.cpp
+index 597f367..80acc79 100644
+--- a/health-unit/src/main.cpp
++++ b/health-unit/src/main.cpp
+@@ -6,7 +6,7 @@
+ //   - the battery's voltage, current and power, with an INA219, and works
+ //     out its charge and time left
+ // and broadcasts both on the hotspot once a second (UDP port 4210), where
+-// the car screen hears them, the same way the camera sends road widths.
++// the car screen hears them.
+ //
+ // It never talks to the server: the website stays exactly as it is.
+ //
+diff --git a/main-unit/host-tests/test_narrow_detector.cpp b/main-unit/host-tests/test_narrow_detector.cpp
+deleted file mode 100644
+index 9776c53..0000000
+--- a/main-unit/host-tests/test_narrow_detector.cpp
++++ /dev/null
+@@ -1,156 +0,0 @@
+-// Tests for NarrowDetector, run on a laptop (no ESP32 needed):
+-//   g++ -std=c++17 -I../src test_narrow_detector.cpp ../src/narrow_detector.cpp -o t && ./t
+-
+-#include <cmath>
+-#include <cstdio>
+-#include <functional>
+-
+-#include "../src/geo.h"
+-#include "../src/narrow_detector.h"
+-
+-static int failures = 0;
+-
+-#define CHECK(cond, msg)                         \
+-  do {                                           \
+-    if (!(cond)) {                               \
+-      std::printf("  FAIL: %s\n", msg);          \
+-      failures++;                                \
+-    }                                            \
+-  } while (0)
+-
+-// Drives north at `speed` m/s from a point in Coimbatore, with a GPS fix and
+-// a camera reading five times a second, as the camera sends them.
+-// widthAt(metresTravelled) gives the true width of the road at that point.
+-struct Drive {
+-  double startLat = 11.0168, startLon = 76.9558;
+-  float speed = 4.0f;  // about 15 km/h, typical in a narrow lane
+-  float cameraAhead = 6.0f;
+-  float accuracy = 5.0f;
+-  float confidence = 0.9f;
+-
+-  int run(float totalM, const std::function<float(float)> &widthAt,
+-          std::vector<RoadSuggestion> &found, NarrowDetector &d) {
+-    uint32_t t = 0;
+-    const uint32_t stepMs = 200;
+-    float travelled = 0;
+-    while (travelled <= totalM) {
+-      double lat, lon;
+-      geo::project(startLat, startLon, 0.0, travelled, lat, lon);
+-      d.onPosition(lat, lon, speed, 0.0f, accuracy, t);
+-      float w = widthAt(travelled + cameraAhead);
+-      bool wide = w >= 9.0f;  // wider than the camera sees
+-      d.onWidth(wide ? 9.0f : w, wide, cameraAhead, confidence, t);
+-      RoadSuggestion s;
+-      if (d.poll(t, s)) found.push_back(s);
+-      t += stepMs;
+-      travelled += speed * stepMs / 1000.0f;
+-    }
+-    // Stop sending; the stretch ends after the silence timeout
+-    for (int i = 0; i < 80; i++) {
+-      t += stepMs;
+-      RoadSuggestion s;
+-      if (d.poll(t, s)) found.push_back(s);
+-    }
+-    return static_cast<int>(found.size());
+-  }
+-};
+-
+-static void testFindsNarrowStretch() {
+-  std::printf("A 40 m lane 3 m wide between wide roads is suggested\n");
+-  NarrowDetector d;
+-  Drive drive;
+-  std::vector<RoadSuggestion> found;
+-  drive.run(140, [](float m) { return (m >= 50 && m < 90) ? 3.0f : 12.0f; }, found, d);
+-  CHECK(found.size() == 1, "exactly one suggestion");
+-  if (found.size() == 1) {
+-    const RoadSuggestion &s = found[0];
+-    std::printf("  length %.1f m, width %.2f m, %zu points, %.0f%% narrow\n", s.lengthM,
+-                s.medianWidthM, s.lats.size(), s.narrowFraction * 100);
+-    CHECK(std::fabs(s.lengthM - 40) < 4, "length about 40 m");
+-    CHECK(std::fabs(s.medianWidthM - 3.0f) < 0.01f, "width 3 m");
+-    CHECK(s.lats.size() >= 6 && s.lats.size() <= 500, "polygon size accepted by server");
+-    // The shape starts near where the lane starts: 50 m north of the start
+-    double startNorth = (s.lats[0] - 11.0168) * 110540.0;
+-    CHECK(std::fabs(startNorth - 50) < 4, "shape begins where the lane begins");
+-    // Shape is about 3 m wide: first left point to last (first right) point
+-    double w = geo::distanceMetres(s.lats[0], s.lons[0], s.lats.back(), s.lons.back());
+-    CHECK(std::fabs(w - 3.0) < 0.2, "shape is as wide as the lane");
+-  }
+-}
+-
+-static void testIgnoresShortStretch() {
+-  std::printf("A 15 m narrow gap is too short\n");
+-  NarrowDetector d;
+-  Drive drive;
+-  std::vector<RoadSuggestion> found;
+-  drive.run(120, [](float m) { return (m >= 50 && m < 65) ? 3.0f : 12.0f; }, found, d);
+-  CHECK(found.empty(), "no suggestion");
+-}
+-
+-static void testToleratesWideSpots() {
+-  std::printf("Short wide spots inside a narrow lane are allowed\n");
+-  NarrowDetector d;
+-  Drive drive;
+-  std::vector<RoadSuggestion> found;
+-  // 60 m lane with a 6 m wide gap between houses every 20 m
+-  drive.run(160, [](float m) {
+-    if (m < 40 || m >= 100) return 12.0f;
+-    float into = std::fmod(m - 40, 20.0f);
+-    return into < 6 ? 5.5f : 3.4f;
+-  }, found, d);
+-  CHECK(found.size() == 1, "one suggestion");
+-  if (!found.empty()) {
+-    std::printf("  length %.1f m, %.0f%% narrow\n", found[0].lengthM,
+-                found[0].narrowFraction * 100);
+-    CHECK(found[0].lengthM > 50, "covers the whole lane");
+-  }
+-}
+-
+-static void testIgnoresMostlyWide() {
+-  std::printf("A road that's narrow less than 70%% of the way isn't suggested\n");
+-  NarrowDetector d;
+-  Drive drive;
+-  std::vector<RoadSuggestion> found;
+-  drive.run(160, [](float m) {
+-    if (m < 40 || m >= 100) return 12.0f;
+-    return std::fmod(m - 40, 10.0f) < 5 ? 3.0f : 6.0f;
+-  }, found, d);
+-  CHECK(found.empty(), "no suggestion");
+-}
+-
+-static void testNeedsMovement() {
+-  std::printf("Readings while stopped, or with poor GPS, are ignored\n");
+-  NarrowDetector d;
+-  Drive drive;
+-  std::vector<RoadSuggestion> found;
+-  drive.speed = 0.5f;
+-  drive.run(30, [](float) { return 3.0f; }, found, d);
+-  CHECK(found.empty() && !d.inStretch(), "stopped: nothing collected");
+-  NarrowDetector d2;
+-  Drive bad;
+-  bad.accuracy = 30;
+-  bad.run(140, [](float m) { return (m >= 50 && m < 90) ? 3.0f : 12.0f; }, found, d2);
+-  CHECK(found.empty(), "poor GPS: nothing suggested");
+-}
+-
+-static void testSameRoadOnce() {
+-  std::printf("Driving the same lane twice suggests it once\n");
+-  NarrowDetector d;
+-  std::vector<RoadSuggestion> found;
+-  Drive a;
+-  a.run(140, [](float m) { return (m >= 50 && m < 90) ? 3.0f : 12.0f; }, found, d);
+-  Drive b;
+-  b.run(140, [](float m) { return (m >= 50 && m < 90) ? 3.0f : 12.0f; }, found, d);
+-  CHECK(found.size() == 1, "one suggestion in total");
+-}
+-
+-int main() {
+-  testFindsNarrowStretch();
+-  testIgnoresShortStretch();
+-  testToleratesWideSpots();
+-  testIgnoresMostlyWide();
+-  testNeedsMovement();
+-  testSameRoadOnce();
+-  std::printf(failures ? "\n%d check(s) failed\n" : "\nAll checks passed\n", failures);
+-  return failures ? 1 : 0;
+-}
+diff --git a/main-unit/include/config.h b/main-unit/include/config.h
+index 30d697f..5886187 100644
+--- a/main-unit/include/config.h
++++ b/main-unit/include/config.h
+@@ -62,21 +62,9 @@
+ #define HEADING_MIN_CHANGE_DEG 3.0f  // send a heading on its own after a turn
+ #define GPS_MAX_AGE_MS 3000          // older positions aren't sent
+ 
+-// ── Camera link ─────────────────────────────────────────────────────────────
+-// The camera unit broadcasts road widths on the hotspot to this UDP port
+-#define CAMERA_UDP_PORT 4210
+-
+-// The main unit also broadcasts its position and heading on that port, for
+-// the car screen (5 times a second). This is only on the hotspot: what goes
+-// to the server doesn't change.
++// ── Car screen link ─────────────────────────────────────────────────────────
++// The main unit broadcasts its position and heading on the hotspot to this
++// UDP port, for the car screen (5 times a second). This is only on the
++// hotspot: what goes to the server doesn't change.
++#define LOCAL_UDP_PORT 4210
+ #define POSITION_BROADCAST_MS 200
+-
+-// ── Finding narrow roads from camera widths ─────────────────────────────────
+-// The same rules the server's findNarrowRoads.js tool uses
+-#define NARROW_MAX_WIDTH_M 4.0f       // narrow: 4 m or less between the sides
+-#define NARROW_MIN_LENGTH_M 25.0f     // along at least 25 m
+-#define NARROW_MIN_FRACTION 0.70f     // and 70% of the readings on it
+-#define NARROW_END_GAP_M 15.0f        // ended after 15 m of wider road
+-#define NARROW_MIN_CONFIDENCE 0.5f    // ignore camera readings below this
+-#define NARROW_MAX_GPS_ERROR_M 15.0f  // ignore positions worse than this
+-#define SUGGEST_ROADS 1               // 0 to only log what would be sent
+diff --git a/main-unit/src/camera_listener.cpp b/main-unit/src/camera_listener.cpp
+deleted file mode 100644
+index 99e5608..0000000
+--- a/main-unit/src/camera_listener.cpp
++++ /dev/null
+@@ -1,49 +0,0 @@
+-#include "camera_listener.h"
+-
+-#include <ArduinoJson.h>
+-#include <WiFi.h>
+-
+-void CameraListener::update(uint16_t port) {
+-  bool wifiUp = WiFi.status() == WL_CONNECTED;
+-
+-  if (!wifiUp) {
+-    if (listening_) udp_.stop();
+-    listening_ = false;
+-    return;
+-  }
+-
+-  if (!listening_) {
+-    listening_ = udp_.begin(port);
+-    if (listening_) Serial.printf("[Camera] Listening for widths on UDP %u\n", port);
+-  }
+-
+-  int size;
+-  while ((size = udp_.parsePacket()) > 0) {
+-    char buffer[256];
+-    int n = udp_.read(buffer, sizeof(buffer) - 1);
+-    if (n <= 0) continue;
+-    buffer[n] = '\0';
+-
+-    JsonDocument doc;
+-    if (deserializeJson(doc, buffer) != DeserializationError::Ok) continue;
+-    if (doc["type"] != "width") continue;
+-
+-    WidthReading r;
+-    r.width = doc["width"] | 0.0f;
+-    r.wide = doc["wide"] | false;
+-    r.distance = doc["distance"] | 6.0f;
+-    r.confidence = doc["confidence"] | 0.0f;
+-    r.receivedMs = millis();
+-
+-    last_ = r;
+-    lastMs_ = r.receivedMs;
+-    fresh_ = true;
+-  }
+-}
+-
+-bool CameraListener::take(WidthReading &out) {
+-  if (!fresh_) return false;
+-  fresh_ = false;
+-  out = last_;
+-  return true;
+-}
+diff --git a/main-unit/src/camera_listener.h b/main-unit/src/camera_listener.h
+deleted file mode 100644
+index 1b6f97c..0000000
+--- a/main-unit/src/camera_listener.h
++++ /dev/null
+@@ -1,34 +0,0 @@
+-#pragma once
+-
+-#include <Arduino.h>
+-#include <WiFiUdp.h>
+-
+-// Road-width readings broadcast by the camera unit (ESP32-CAM, or the
+-// Python program with a USB webcam or phone camera) as small JSON packets:
+-//   {"type":"width","width":3.2,"wide":false,"distance":6.0,"confidence":0.8}
+-struct WidthReading {
+-  float width = 0;       // metres between the two sides of the road
+-  bool wide = false;     // wider than the camera could see
+-  float distance = 0;    // metres ahead of the car where it was measured
+-  float confidence = 0;  // 0 to 1
+-  uint32_t receivedMs = 0;
+-};
+-
+-class CameraListener {
+- public:
+-  // Starts listening once Wi-Fi is up; safe to call every loop
+-  void update(uint16_t port);
+-
+-  // True once per new reading
+-  bool take(WidthReading &out);
+-
+-  bool everHeard() const { return lastMs_ != 0; }
+-  const WidthReading &last() const { return last_; }
+-
+- private:
+-  WiFiUDP udp_;
+-  bool listening_ = false;
+-  bool fresh_ = false;
+-  uint32_t lastMs_ = 0;
+-  WidthReading last_;
+-};
+diff --git a/main-unit/src/main.cpp b/main-unit/src/main.cpp
+index 64b232a..2dd9b54 100644
+--- a/main-unit/src/main.cpp
++++ b/main-unit/src/main.cpp
+@@ -2,8 +2,8 @@
+ //
+ // The car's connectivity module, doing what the Android app does: sends the
+ // car's position, heading and motion readings to the server about once a
+-// second. It also listens for road widths from the camera unit, and sends
+-// any narrow road it finds as a suggestion for the admin to review.
++// second. It also broadcasts its position and heading on the hotspot, for the
++// car screen.
+ //
+ // Settings: include/config.h and include/secrets.h
+ // Type help in the serial monitor for the heading commands.
+@@ -15,30 +15,17 @@
+ 
+ #include <mutex>
+ 
+-#include "camera_listener.h"
+ #include "config.h"
+ #include "gps_reader.h"
+ #include "heading_math.h"
+ #include "imu_reader.h"
+-#include "narrow_detector.h"
+ #include "server_link.h"
+ 
+ namespace {
+ 
+ GpsReader gps;
+ ImuReader imu;
+-CameraListener camera;
+ ServerLink server;
+-NarrowDetector detector([] {
+-  NarrowRules r;
+-  r.maxWidthM = NARROW_MAX_WIDTH_M;
+-  r.minLengthM = NARROW_MIN_LENGTH_M;
+-  r.minFraction = NARROW_MIN_FRACTION;
+-  r.endGapM = NARROW_END_GAP_M;
+-  r.minConfidence = NARROW_MIN_CONFIDENCE;
+-  r.maxGpsErrorM = NARROW_MAX_GPS_ERROR_M;
+-  return r;
+-}());
+ 
+ uint32_t lastTelemetryMs = 0;
+ uint32_t lastHeadingMs = 0;
+@@ -57,8 +44,6 @@ struct Outbox {
+   Telemetry telemetry;
+   bool hasHeading = false;
+   float heading = 0;
+-  bool hasRoad = false;
+-  RoadSuggestion road;
+ };
+ 
+ std::mutex outboxLock;
+@@ -78,9 +63,6 @@ void networkTask(void *) {
+     }
+     if (o.hasTelemetry) server.sendTelemetry(o.telemetry);
+     if (o.hasHeading) server.sendHeading(o.heading);
+-    if (o.hasRoad && !server.suggestRoad(o.road)) {
+-      Serial.println("[Narrow] Busy or not logged in; not sent");
+-    }
+     vTaskDelay(pdMS_TO_TICKS(2));
+   }
+ }
+@@ -229,9 +211,6 @@ void sendTelemetry() {
+     outbox.telemetry = t;
+   }
+   lastSentHeading = t.heading;
+-
+-  detector.onPosition(t.lat, t.lon, t.speed, t.hasBearing ? t.bearing : t.heading,
+-                      t.accuracy, millis());
+ }
+ 
+ // Position and heading for the car screen, on the hotspot only (the server
+@@ -246,7 +225,7 @@ void broadcastPosition() {
+            fix ? "true" : "false", fix ? gps.lat() : 0.0, fix ? gps.lon() : 0.0,
+            fix ? gps.speedMps() : 0.0f, currentHeading(), hasHeading() ? "true" : "false",
+            gps.satellites());
+-  localUdp.beginPacket(WiFi.broadcastIP(), CAMERA_UDP_PORT);
++  localUdp.beginPacket(WiFi.broadcastIP(), LOCAL_UDP_PORT);
+   localUdp.write(reinterpret_cast<const uint8_t *>(msg), strlen(msg));
+   localUdp.endPacket();
+ }
+@@ -267,11 +246,6 @@ void printStatus() {
+     Serial.printf(" | moving %.0f km/h: using GPS course %.0f", gps.speedMps() * 3.6f,
+                   gps.courseDeg());
+   }
+-  if (camera.everHeard()) {
+-    const WidthReading &w = camera.last();
+-    Serial.printf(" | camera: %s%.1f m, %lus ago", w.wide ? ">" : "", w.width,
+-                  (millis() - w.receivedMs) / 1000);
+-  }
+   Serial.println();
+   if (gps.charsProcessed() < 10 && millis() > 10000) {
+     Serial.println("[Status] No data from the GPS: check its TX goes to GPS_RX_PIN");
+@@ -302,7 +276,6 @@ void loop() {
+   readSerialCommands();
+   gps.update();
+   imu.update();
+-  camera.update(CAMERA_UDP_PORT);
+ 
+   if (now - lastTelemetryMs >= TELEMETRY_INTERVAL_MS) {
+     lastTelemetryMs = now;
+@@ -324,22 +297,6 @@ void loop() {
+     outbox.heading = lastSentHeading;
+   }
+ 
+-  WidthReading width;
+-  if (camera.take(width)) {
+-    detector.onWidth(width.width, width.wide, width.distance, width.confidence, now);
+-  }
+-
+-  RoadSuggestion road;
+-  if (detector.poll(now, road)) {
+-    Serial.printf("[Narrow] Found a narrow road: %.1f m wide along %.0f m\n",
+-                  road.medianWidthM, road.lengthM);
+-#if SUGGEST_ROADS
+-    std::lock_guard<std::mutex> lock(outboxLock);
+-    outbox.hasRoad = true;
+-    outbox.road = road;
+-#endif
+-  }
+-
+   if (watching) {
+     if (now - lastWatchMs >= 200) {
+       lastWatchMs = now;
+diff --git a/main-unit/src/narrow_detector.cpp b/main-unit/src/narrow_detector.cpp
+deleted file mode 100644
+index 49316ea..0000000
+--- a/main-unit/src/narrow_detector.cpp
++++ /dev/null
+@@ -1,211 +0,0 @@
+-#include "narrow_detector.h"
+-
+-#include <algorithm>
+-#include <cmath>
+-
+-#include "geo.h"
+-
+-namespace {
+-
+-// Suggestions closer than this to one already sent are the same road
+-constexpr double kSameRoadM = 40.0;
+-
+-// Points along the road shape, and the most kept. The server accepts 500.
+-constexpr double kShapeSpacingM = 3.0;
+-constexpr size_t kMaxShapePoints = 80;
+-
+-// The shape's half-width, whatever the camera measured. The server's own
+-// road shapes are 2.5 to 4 m wide.
+-constexpr double kMinHalfWidthM = 1.25;
+-constexpr double kMaxHalfWidthM = 2.0;
+-
+-constexpr size_t kMaxRemembered = 50;
+-
+-}  // namespace
+-
+-void NarrowDetector::onPosition(double lat, double lon, float speedMps,
+-                                float bearingDeg, float accuracyM, uint32_t nowMs) {
+-  havePosition_ = true;
+-  lat_ = lat;
+-  lon_ = lon;
+-  speed_ = speedMps;
+-  bearing_ = bearingDeg;
+-  accuracy_ = accuracyM;
+-  positionAtMs_ = nowMs;
+-}
+-
+-void NarrowDetector::onWidth(float widthM, bool wide, float distanceAheadM,
+-                             float confidence, uint32_t nowMs) {
+-  if (!havePosition_ || nowMs - positionAtMs_ > rules_.maxPairAgeMs) return;
+-  if (accuracy_ > rules_.maxGpsErrorM) return;
+-  if (speed_ < rules_.minSpeedMps) return;  // can't tell which way "ahead" is
+-  if (!wide && confidence < rules_.minConfidence) return;
+-
+-  Sample s;
+-  geo::project(lat_, lon_, bearing_, distanceAheadM, s.lat, s.lon);
+-  s.width = widthM;
+-  s.narrow = !wide && widthM > 0 && widthM <= rules_.maxWidthM;
+-  s.atMs = nowMs;
+-
+-  addSample(s);
+-}
+-
+-void NarrowDetector::addSample(const Sample &s) {
+-  if (stretch_.empty()) {
+-    if (s.narrow) {
+-      stretch_.push_back(s);
+-      trailingWideM_ = 0;
+-      lastSampleAtMs_ = s.atMs;
+-    }
+-    return;
+-  }
+-
+-  const Sample &last = stretch_.back();
+-  double step = geo::distanceMetres(last.lat, last.lon, s.lat, s.lon);
+-
+-  if (step < rules_.sampleSpacingM) return;
+-
+-  stretch_.push_back(s);
+-  lastSampleAtMs_ = s.atMs;
+-
+-  if (s.narrow) {
+-    trailingWideM_ = 0;
+-  } else {
+-    trailingWideM_ += step;
+-    if (trailingWideM_ >= rules_.endGapM) pendingFinish_ = true;
+-  }
+-}
+-
+-bool NarrowDetector::poll(uint32_t nowMs, RoadSuggestion &out) {
+-  if (stretch_.empty()) return false;
+-
+-  bool silent = nowMs - lastSampleAtMs_ > rules_.maxSilenceMs;
+-
+-  if (!pendingFinish_ && !silent) return false;
+-
+-  return finishStretch(out);
+-}
+-
+-bool NarrowDetector::nearPreviousSuggestion(double lat, double lon) const {
+-  for (size_t i = 0; i < sentLats_.size(); i++) {
+-    if (geo::distanceMetres(lat, lon, sentLats_[i], sentLons_[i]) < kSameRoadM) {
+-      return true;
+-    }
+-  }
+-  return false;
+-}
+-
+-bool NarrowDetector::finishStretch(RoadSuggestion &out) {
+-  std::vector<Sample> samples;
+-  samples.swap(stretch_);
+-  pendingFinish_ = false;
+-  trailingWideM_ = 0;
+-
+-  // The wide readings after the narrow part aren't part of the road
+-  while (!samples.empty() && !samples.back().narrow) samples.pop_back();
+-
+-  if (samples.size() < 2) return false;
+-
+-  double length = 0;
+-  for (size_t i = 1; i < samples.size(); i++) {
+-    length += geo::distanceMetres(samples[i - 1].lat, samples[i - 1].lon,
+-                                  samples[i].lat, samples[i].lon);
+-  }
+-
+-  std::vector<float> widths;
+-  for (const Sample &s : samples) {
+-    if (s.narrow) widths.push_back(s.width);
+-  }
+-
+-  float fraction = static_cast<float>(widths.size()) / samples.size();
+-
+-  if (length < rules_.minLengthM || fraction < rules_.minFraction) return false;
+-
+-  std::sort(widths.begin(), widths.end());
+-  float median = widths[widths.size() / 2];
+-
+-  // Middle of the stretch, to recognise a road already suggested
+-  const Sample &middle = samples[samples.size() / 2];
+-  if (nearPreviousSuggestion(middle.lat, middle.lon)) return false;
+-
+-  // The centre line, a point every few metres
+-  geo::LocalFrame frame(samples.front().lat, samples.front().lon);
+-  std::vector<double> xs, ys;
+-  double sinceLast = 0;
+-
+-  for (size_t i = 0; i < samples.size(); i++) {
+-    double x, y;
+-    frame.toLocal(samples[i].lat, samples[i].lon, x, y);
+-
+-    if (i > 0) {
+-      double dx = x - xs.back(), dy = y - ys.back();
+-      sinceLast = std::sqrt(dx * dx + dy * dy);
+-    }
+-
+-    bool lastPoint = i == samples.size() - 1;
+-
+-    if (i == 0 || sinceLast >= kShapeSpacingM || lastPoint) {
+-      xs.push_back(x);
+-      ys.push_back(y);
+-    }
+-  }
+-
+-  // Too many points: keep every nth, always keeping the ends
+-  if (xs.size() > kMaxShapePoints) {
+-    std::vector<double> kx, ky;
+-    double stride = static_cast<double>(xs.size() - 1) / (kMaxShapePoints - 1);
+-    for (size_t k = 0; k < kMaxShapePoints; k++) {
+-      size_t i = static_cast<size_t>(std::lround(k * stride));
+-      kx.push_back(xs[i]);
+-      ky.push_back(ys[i]);
+-    }
+-    xs.swap(kx);
+-    ys.swap(ky);
+-  }
+-
+-  double half = std::min(kMaxHalfWidthM, std::max(kMinHalfWidthM, median / 2.0));
+-  size_t n = xs.size();
+-  std::vector<double> leftX(n), leftY(n), rightX(n), rightY(n);
+-
+-  for (size_t i = 0; i < n; i++) {
+-    size_t a = i == 0 ? 0 : i - 1;
+-    size_t b = i == n - 1 ? n - 1 : i + 1;
+-    double dx = xs[b] - xs[a], dy = ys[b] - ys[a];
+-    double len = std::sqrt(dx * dx + dy * dy);
+-    if (len < 1e-6) {
+-      dx = 0;
+-      dy = 1;
+-      len = 1;
+-    }
+-    // Perpendicular, to the left of the direction of travel
+-    double nx = -dy / len, ny = dx / len;
+-    leftX[i] = xs[i] + nx * half;
+-    leftY[i] = ys[i] + ny * half;
+-    rightX[i] = xs[i] - nx * half;
+-    rightY[i] = ys[i] - ny * half;
+-  }
+-
+-  out = RoadSuggestion();
+-  auto addPoint = [&](double x, double y) {
+-    double lat, lon;
+-    frame.toLatLon(x, y, lat, lon);
+-    out.lats.push_back(lat);
+-    out.lons.push_back(lon);
+-  };
+-
+-  for (size_t i = 0; i < n; i++) addPoint(leftX[i], leftY[i]);
+-  for (size_t i = n; i-- > 0;) addPoint(rightX[i], rightY[i]);
+-
+-  out.lengthM = static_cast<float>(length);
+-  out.medianWidthM = median;
+-  out.narrowFraction = fraction;
+-
+-  sentLats_.push_back(middle.lat);
+-  sentLons_.push_back(middle.lon);
+-  if (sentLats_.size() > kMaxRemembered) {
+-    sentLats_.erase(sentLats_.begin());
+-    sentLons_.erase(sentLons_.begin());
+-  }
+-
+-  return true;
+-}
+diff --git a/main-unit/src/narrow_detector.h b/main-unit/src/narrow_detector.h
+deleted file mode 100644
+index bc921d0..0000000
+--- a/main-unit/src/narrow_detector.h
++++ /dev/null
+@@ -1,84 +0,0 @@
+-#pragma once
+-
+-// Turns camera road widths and GPS positions into narrow-road suggestions.
+-//
+-// The camera measures the road a few metres ahead, so each width is placed
+-// at the point that distance ahead of the car along its direction of
+-// travel. While the readings say the road is narrow, they're collected into
+-// a stretch. When the road has been wide again for a while, the stretch is
+-// checked with the same rules the server's findNarrowRoads.js tool uses,
+-// and if it passes, its shape is returned for sending as a suggestion.
+-//
+-// Plain C++ with no Arduino code, so it can be tested on a laptop.
+-
+-#include <cstddef>
+-#include <cstdint>
+-#include <vector>
+-
+-struct NarrowRules {
+-  float maxWidthM = 4.0f;
+-  float minLengthM = 25.0f;
+-  float minFraction = 0.70f;
+-  float endGapM = 15.0f;
+-  float minConfidence = 0.5f;
+-  float maxGpsErrorM = 15.0f;
+-  float minSpeedMps = 1.5f;      // below this, GPS direction isn't reliable
+-  float sampleSpacingM = 2.0f;   // one reading per 2 m of road
+-  float maxPairAgeMs = 1500.0f;  // a width and position this close in time
+-  float maxSilenceMs = 10000.0f; // a stretch ends after this long without readings
+-};
+-
+-struct RoadSuggestion {
+-  std::vector<double> lats;  // polygon, closed implicitly
+-  std::vector<double> lons;
+-  float lengthM = 0;
+-  float medianWidthM = 0;
+-  float narrowFraction = 0;
+-};
+-
+-class NarrowDetector {
+- public:
+-  explicit NarrowDetector(const NarrowRules &rules = NarrowRules()) : rules_(rules) {}
+-
+-  // Call with every GPS fix
+-  void onPosition(double lat, double lon, float speedMps, float bearingDeg,
+-                  float accuracyM, uint32_t nowMs);
+-
+-  // Call with every camera reading. `wide` means the road was wider than the
+-  // camera could see, so it's certainly not narrow.
+-  void onWidth(float widthM, bool wide, float distanceAheadM, float confidence,
+-               uint32_t nowMs);
+-
+-  // Call regularly. Returns true and fills `out` when a stretch has ended
+-  // and passed the rules.
+-  bool poll(uint32_t nowMs, RoadSuggestion &out);
+-
+-  bool inStretch() const { return !stretch_.empty(); }
+-  size_t stretchSamples() const { return stretch_.size(); }
+-
+- private:
+-  struct Sample {
+-    double lat, lon;
+-    float width;
+-    bool narrow;
+-    uint32_t atMs;
+-  };
+-
+-  void addSample(const Sample &s);
+-  bool finishStretch(RoadSuggestion &out);
+-  bool nearPreviousSuggestion(double lat, double lon) const;
+-
+-  NarrowRules rules_;
+-
+-  bool havePosition_ = false;
+-  double lat_ = 0, lon_ = 0;
+-  float speed_ = 0, bearing_ = 0, accuracy_ = 0;
+-  uint32_t positionAtMs_ = 0;
+-
+-  std::vector<Sample> stretch_;
+-  float trailingWideM_ = 0;  // road length since the last narrow reading
+-  uint32_t lastSampleAtMs_ = 0;
+-  bool pendingFinish_ = false;
+-
+-  std::vector<double> sentLats_, sentLons_;
+-};
+diff --git a/main-unit/src/server_link.cpp b/main-unit/src/server_link.cpp
+index 23886c1..5ac164f 100644
+--- a/main-unit/src/server_link.cpp
++++ b/main-unit/src/server_link.cpp
+@@ -15,8 +15,6 @@ constexpr uint32_t kHttpTimeoutMs = 60000;
+ constexpr uint32_t kMaxBackoffMs = 60000;
+ constexpr uint32_t kReconnectMs = 5000;
+ 
+-TaskHandle_t suggestionTaskHandle = nullptr;
+-
+ }  // namespace
+ 
+ int httpPostJson(const char *path, const String &body, const String &token,
+@@ -67,9 +65,6 @@ void ServerLink::begin(const String &deviceId) {
+   ws_.onEvent([this](WStype_t type, uint8_t *payload, size_t length) {
+     onWebSocketEvent(type, payload, length);
+   });
+-
+-  xTaskCreatePinnedToCore(suggestionTask, "suggest", 12288, this, 1,
+-                          &suggestionTaskHandle, 0);
+ }
+ 
+ void ServerLink::setState(State s) {
+@@ -267,47 +262,3 @@ void ServerLink::sendHeading(float heading) {
+   snprintf(msg, sizeof(msg), "{\"type\":\"heading\",\"heading\":%.1f}", heading);
+   ws_.sendTXT(msg);
+ }
+-
+-bool ServerLink::suggestRoad(const RoadSuggestion &road) {
+-  if (suggestionBusy_ || token_.length() == 0) return false;
+-
+-  String body;
+-  body.reserve(64 + road.lats.size() * 28);
+-  body += "{\"name\":\"Narrow road (car camera)\",\"polygon\":[";
+-  char point[48];
+-  for (size_t i = 0; i < road.lats.size(); i++) {
+-    snprintf(point, sizeof(point), "%s[%.7f,%.7f]", i ? "," : "", road.lats[i],
+-             road.lons[i]);
+-    body += point;
+-  }
+-  char reason[160];
+-  snprintf(reason, sizeof(reason),
+-           "],\"reason\":\"Found by the car camera: about %.1f m wide along %.0f m "
+-           "(%.0f%% of readings narrow)\"}",
+-           road.medianWidthM, road.lengthM, road.narrowFraction * 100);
+-  body += reason;
+-
+-  pendingSuggestion_ = body;
+-  suggestionBusy_ = true;
+-  xTaskNotifyGive(suggestionTaskHandle);
+-  return true;
+-}
+-
+-void ServerLink::suggestionTask(void *arg) {
+-  ServerLink *self = static_cast<ServerLink *>(arg);
+-
+-  for (;;) {
+-    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+-
+-    String response;
+-    int code = httpPostJson("/api/narrow-road-suggestions", self->pendingSuggestion_,
+-                            self->token_, response, kHttpTimeoutMs);
+-    if (code == 201) {
+-      Serial.println("[Server] Narrow road suggested; review it on the admin page");
+-    } else {
+-      Serial.printf("[Server] Suggestion failed (%d): %s\n", code, response.c_str());
+-    }
+-    self->pendingSuggestion_ = String();
+-    self->suggestionBusy_ = false;
+-  }
+-}
+diff --git a/main-unit/src/server_link.h b/main-unit/src/server_link.h
+index 5174a23..1ed18b5 100644
+--- a/main-unit/src/server_link.h
++++ b/main-unit/src/server_link.h
+@@ -3,8 +3,6 @@
+ #include <Arduino.h>
+ #include <WebSocketsClient.h>
+ 
+-#include "narrow_detector.h"
+-
+ // One telemetry packet, the same fields the Android app sends
+ struct Telemetry {
+   double lat, lon;
+@@ -23,8 +21,6 @@ struct Telemetry {
+ //   3. link this device:   POST /api/auth/device  (moves the account here)
+ //   4. connect:            wss://.../vehicle with "Authorization: Bearer"
+ //      send {"type":"register","deviceId":...}, then telemetry
+-// Narrow-road suggestions go to POST /api/narrow-road-suggestions from a
+-// background task, so sending one never pauses the telemetry.
+ class ServerLink {
+  public:
+   void begin(const String &deviceId);
+@@ -39,9 +35,6 @@ class ServerLink {
+   void sendTelemetry(const Telemetry &t);
+   void sendHeading(float heading);
+ 
+-  // Queues a suggestion; false if one is already being sent
+-  bool suggestRoad(const RoadSuggestion &road);
+-
+  private:
+   enum class State { WaitWifi, LogIn, LinkDevice, Connecting, Registered, Backoff };
+ 
+@@ -52,8 +45,6 @@ class ServerLink {
+   void onWebSocketEvent(WStype_t type, uint8_t *payload, size_t length);
+   void retryLater();
+ 
+-  static void suggestionTask(void *self);
+-
+   State state_ = State::WaitWifi;
+   State afterBackoff_ = State::LogIn;
+   uint32_t backoffUntilMs_ = 0;
+@@ -67,11 +58,8 @@ class ServerLink {
+   bool wsStarted_ = false;
+ 
+   WebSocketsClient ws_;
+-
+-  String pendingSuggestion_;
+-  volatile bool suggestionBusy_ = false;
+ };
+ 
+-// Low-level HTTPS helper, shared with the suggestion task
++// Low-level HTTPS helper
+ int httpPostJson(const char *path, const String &body, const String &token,
+                  String &response, uint32_t timeoutMs);
+diff --git a/narrow-road.code-workspace b/narrow-road.code-workspace
+index 2e3639d..bed4971 100644
+--- a/narrow-road.code-workspace
++++ b/narrow-road.code-workspace
+@@ -2,7 +2,6 @@
+   "folders": [
+     { "name": "display-unit", "path": "display-unit" },
+     { "name": "main-unit", "path": "main-unit" },
+-    { "name": "camera-unit (esp32-cam)", "path": "camera-unit/esp32-cam" },
+     { "name": "health-unit", "path": "health-unit" },
+     { "name": "project root", "path": "." }
+   ],
+diff --git a/tools/protocol_check.py b/tools/protocol_check.py
+index c6ae6ce..7cd4dda 100644
+--- a/tools/protocol_check.py
++++ b/tools/protocol_check.py
+@@ -2,7 +2,7 @@
+ 
+ It does, from a laptop, exactly what the units do, message for message:
+   main unit:    log in, link a device, connect to /vehicle with the token,
+-                register, send telemetry and headings, send a suggestion
++                register, send telemetry and headings
+   display unit: log in, join Socket.IO with the token, identify, and read
+                 session:assigned and vehicles:update
+ It also checks the server's refusal messages are the ones the firmware
+@@ -176,7 +176,6 @@ def main():
+     p.add_argument("--password")
+     p.add_argument("--create", action="store_true", help="make test accounts (test servers only)")
+     p.add_argument("--save-updates", help="write the vehicles:update messages to this file")
+-    p.add_argument("--no-suggestion", action="store_true", help="don't send a test suggestion")
+     args = p.parse_args()
+     server = args.server.rstrip("/")
+     device_id = "esp32-0000test0001"
+@@ -240,30 +239,11 @@ def main():
+         check(kind == "IN_NARROW_ROAD", "inside the road, the alert is IN_NARROW_ROAD", str(kind))
+         check(len(own.get("currentRoads", [])) == 1, "the road's outline is sent to the screen")
+         size = len(json.dumps(screen.updates[-1]))
+-        check(size < 262144, "vehicles:update fits the screen's message limit", f"{size} bytes")
++        check(size < 65536, "vehicles:update fits the screen's message limit", f"{size} bytes")
+     if args.save_updates:
+         with open(args.save_updates, "w") as f:
+             json.dump({"vehicleId": screen.vehicle_id, "updates": screen.updates}, f)
+ 
+-    if not args.no_suggestion:
+-        print("Camera suggestion (main unit)")
+-        # The shape NarrowDetector makes, sent as server_link.cpp builds it
+-        clat, clon = lat + 0.001, lon + 0.001
+-        m_lat, m_lon = 1 / 110540, 1 / (111320 * math.cos(math.radians(clat)))
+-        poly = [[clat + i * 3 * m_lat, clon - 1.5 * m_lon] for i in range(10)] + \
+-               [[clat + i * 3 * m_lat, clon + 1.5 * m_lon] for i in reversed(range(10))]
+-        body = ('{"name":"Narrow road (car camera)","polygon":['
+-                + ",".join("[%.7f,%.7f]" % (a, b) for a, b in poly)
+-                + '],"reason":"Found by the car camera: about 3.0 m wide along 27 m (100% of readings narrow)"}')
+-        req = urllib.request.Request(server + "/api/narrow-road-suggestions", data=body.encode(), method="POST")
+-        req.add_header("Content-Type", "application/json")
+-        req.add_header("Authorization", f"Bearer {token}")
+-        try:
+-            with urllib.request.urlopen(req, timeout=70) as r:
+-                check(r.status == 201, "suggestion accepted (201)", "review it on the admin page")
+-        except urllib.error.HTTPError as e:
+-            check(False, "suggestion accepted", f"HTTP {e.code} {e.read()[:120]!r}")
+-
+     print("Refusals the firmware recognises")
+     bad = websocket.create_connection(ws_url(server, "/vehicle"),
+                                       header=["Authorization: Bearer not-a-real-token"], timeout=15)

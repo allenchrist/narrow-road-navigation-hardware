@@ -2,12 +2,6 @@
 
 #include <math.h>
 
-float echoToCm(uint32_t echoUs, float airTempC) {
-  float metresPerSecond = 331.3f + 0.606f * airTempC;
-  // us x (m/s) = micrometres; / 10000 = cm; / 2 for there and back
-  return echoUs * metresPerSecond / 10000.0f / 2.0f;
-}
-
 float medianOf(const float *values, int n) {
   if (n <= 0) return 0;
   if (n > 15) n = 15;
@@ -26,17 +20,57 @@ float medianOf(const float *values, int n) {
   return n % 2 ? v[n / 2] : (v[n / 2 - 1] + v[n / 2]) / 2.0f;
 }
 
-float fuelPercent(const TankCalibration &tank, float distanceCm) {
-  if (!tank.valid()) return -1;
-  float p = (tank.emptyCm - distanceCm) / (tank.emptyCm - tank.fullCm) * 100.0f;
-  if (p < 0) p = 0;
-  if (p > 100) p = 100;
-  return p;
+namespace {
+
+constexpr float kLevelPercent[FuelCurve::kPoints] = {0, 25, 50, 75, 100};
+constexpr float kMinSpanMv = 100;  // full must read at least this much above empty
+constexpr float kMinStepMv = 5;    // each saved level must read above the one below
+
+}  // namespace
+
+bool FuelCurve::valid() const {
+  if (mv[0] < 0 || mv[kPoints - 1] < 0) return false;
+  if (mv[kPoints - 1] - mv[0] < kMinSpanMv) return false;
+  float below = mv[0];
+  for (int i = 1; i < kPoints; i++) {
+    if (mv[i] < 0) continue;  // a level that wasn't saved is skipped
+    if (mv[i] - below < kMinStepMv) return false;
+    below = mv[i];
+  }
+  return true;
 }
 
-float fuelLitres(const TankCalibration &tank, float percent) {
-  if (tank.litres <= 0 || percent < 0) return -1;
-  return tank.litres * percent / 100.0f;
+int fuelPointIndex(int percent) {
+  for (int i = 0; i < FuelCurve::kPoints; i++) {
+    if (percent == static_cast<int>(kLevelPercent[i])) return i;
+  }
+  return -1;
+}
+
+float fuelPercent(const FuelCurve &curve, float millivolts) {
+  if (!curve.valid()) return -1;
+  if (millivolts <= curve.mv[0]) return 0;
+  // Walk up the saved levels and draw a straight line between two of them
+  int below = 0;
+  for (int i = 1; i < FuelCurve::kPoints; i++) {
+    if (curve.mv[i] < 0) continue;
+    if (millivolts <= curve.mv[i]) {
+      float a = curve.mv[below], b = curve.mv[i];
+      float pa = kLevelPercent[below], pb = kLevelPercent[i];
+      return pa + (millivolts - a) / (b - a) * (pb - pa);
+    }
+    below = i;
+  }
+  return 100;
+}
+
+float fuelLitres(const FuelCurve &curve, float percent) {
+  if (curve.litres <= 0 || percent < 0) return -1;
+  return curve.litres * percent / 100.0f;
+}
+
+float batteryVoltsFromPin(float pinMillivolts, float ratio, float trim) {
+  return pinMillivolts / 1000.0f * ratio * trim;
 }
 
 namespace {
