@@ -6,6 +6,7 @@
 #include <fstream>
 #include <sstream>
 #include <thread>
+#include "config.h"
 #include "ui.h"
 static auto t0 = std::chrono::steady_clock::now();
 static uint32_t fakeOffset = 0;
@@ -34,7 +35,9 @@ int main(int argc, char **argv) {
   for (JsonPairConst s : doc.as<JsonObjectConst>()) {
     Fleet f; parseFleet(s.value()["vehicles"], s.value()["vehicleId"] | "", f);
     uiShowStatus(true, ""); uiShowFleet(f); uiShowLocalHeading(true, 186.0f);
-    uiShowFuel(true, true, true, 62, 3.1f, false); uiShowBattery(true, true, 15.2f, 0.42f, 71, 380, false); pump(200);
+    uiShowLocalSpeed(true, 42 / 3.6f);
+    uiShowFuel(true, true, true, 72, 14.4f, false); uiShowBattery(true, true, 12.6f, 0.42f, 88, 380, false);
+    pump(NARROW_PAGE_HOLD_MS + 300);  // long enough for the page to switch back after a narrow road
     std::string k = s.key().c_str(); for (char &c : k) if (c == '+') c = '_';
     save(std::string(argv[2]) + "/" + k + ".ppm");
   }

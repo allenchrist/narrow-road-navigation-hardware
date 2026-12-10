@@ -47,8 +47,9 @@ void loop() {
   // Straight from the other units on the hotspot
   uint32_t now = millis();
   const PositionReading &p = local.position();
-  uiShowLocalHeading(p.receivedMs && now - p.receivedMs < LOCAL_HEADING_FRESH_MS && p.hasHeading,
-                     p.heading);
+  bool positionFresh = p.receivedMs && now - p.receivedMs < LOCAL_HEADING_FRESH_MS;
+  uiShowLocalHeading(positionFresh && p.hasHeading, p.heading);
+  uiShowLocalSpeed(positionFresh && p.fix, p.speedMps);
   const FuelReading &f = local.fuel();
   uiShowFuel(f.receivedMs && now - f.receivedMs < HEALTH_FRESH_MS, f.ok, f.calibrated, f.percent,
              f.litres, f.low);

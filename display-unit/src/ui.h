@@ -4,16 +4,24 @@
 
 #include "fleet.h"
 
-// The car screen, laid out like the website's dashboard on the 3.5-inch
-// 480x320 screen (landscape):
-//   top bar    name, server and GPS status, clock, light/dark button
+// The car screen: two pages on the 3.5-inch 480x320 screen (landscape),
+// which switch by themselves.
+//
+// Cluster page, on ordinary roads, like a car's instrument cluster:
+//   top        clock, server and GPS status
+//   middle     a big speed dial, with fuel on the left and battery on the right
+//   bottom     heading and the kind of road
+//
+// Narrow Road page, at a narrow road's entrance, inside one, or whenever
+// there's an alert, laid out like the website's dashboard:
+//   top bar    name, server status, clock
 //   map        your car in the middle, narrow road outlines, the road ahead
 //              at an entrance, other cars with queue numbers, hairpins
 //   alert card over the top of the map: icon, title, detail, note, the
 //              give-way road picture and steps
-//   side panel heading, road, vehicles in this road, Mountain Mode, fuel
-//              and battery. It scrolls up and down when there is more than
-//              fits.
+//   side panel heading, road, vehicles in this road, Mountain Mode, and
+//              speed at the bottom. It scrolls up and down when there is
+//              more than fits.
 void uiBegin();
 
 void uiShowFleet(const Fleet &fleet);
@@ -27,7 +35,13 @@ void uiShowStatus(bool online, const std::string &problem);
 // and the panel goes back to the server's direction.
 void uiShowLocalHeading(bool fresh, float heading);
 
-// From the health unit. fresh is false when it's gone quiet.
+// The speed straight from the main unit on the hotspot, in metres per
+// second. fresh is false when it's gone quiet or has no GPS fix, and the
+// speed comes from the server instead.
+void uiShowLocalSpeed(bool fresh, float speedMps);
+
+// From the health unit, shown on the Cluster page. fresh is false when it's
+// gone quiet.
 // percent and litres are -1 when unknown.
 void uiShowFuel(bool fresh, bool ok, bool calibrated, float percent, float litres, bool low);
 void uiShowBattery(bool fresh, bool ok, float volts, float amps, float percent,

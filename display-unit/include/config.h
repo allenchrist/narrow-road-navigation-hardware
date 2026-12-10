@@ -34,3 +34,12 @@
 
 // Danger alerts flash their border this often, since there's no sound
 #define ALERT_FLASH_MS 450
+
+// ── Pages ───────────────────────────────────────────────────────────────────
+// The Cluster page (speed, fuel, battery) shows on ordinary roads. The
+// Narrow Road page opens by itself at a narrow road's entrance, inside one,
+// or whenever there's an alert to show, and stays this long after the car
+// leaves, so it doesn't flick back and forth at the road's edge.
+#define NARROW_PAGE_HOLD_MS 3000
+// The speed dial's top speed, in km/h
+#define CLUSTER_MAX_KMH 120

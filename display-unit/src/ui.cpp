@@ -27,6 +27,15 @@ constexpr int kCardPad = 8;
 constexpr int kCardIconSize = 48;
 constexpr int kStatusGroupW = LCD_WIDTH - 12 - 150 - 6;  // top bar, minus padding and the title
 
+// Cluster page: the speed dial in the middle, fuel and battery either side
+constexpr int kDialCx = LCD_WIDTH / 2, kDialCy = 166;
+constexpr int kDialR = 112;       // outer edge of the blue ring
+constexpr int kDialRing = 12;     // its width
+constexpr int kDialDiscR = 96;    // the dark disc inside
+constexpr int kDialTickOut = 92, kDialTickIn = 84, kDialNumberR = 70;
+constexpr int kSideR = 54, kSideRing = 9;
+constexpr int kFuelCx = 72, kBatteryCx = LCD_WIDTH - 72, kSideCy = 166;
+
 // ── Colours ─────────────────────────────────────────────────────────────────
 struct Palette {
   uint32_t background, surface, border, text, muted, mapBackground, mapGrid, road;
@@ -83,6 +92,14 @@ std::string problem = "Starting";
 
 bool localHeadingFresh = false;
 float localHeading = 0;
+bool localSpeedFresh = false;
+float localSpeedMps = 0;
+
+// Which page shows: the Narrow Road page from when it's needed until
+// NARROW_PAGE_HOLD_MS after it stops being needed
+bool narrowPage = false;
+bool narrowEverWanted = false;
+uint32_t lastNarrowWantedMs = 0;
 bool flashOn = true;
 uint32_t lastFlashMs = 0;
 uint32_t lastClockMs = 0;
@@ -93,9 +110,16 @@ lv_obj_t *mapObj, *overlay, *overlayLabel;
 lv_obj_t *card, *cardIcon, *cardTitle, *cardDetail, *cardNote, *cardScene, *cardSteps;
 lv_obj_t *stepLabels[3];
 lv_obj_t *panel, *compassObj, *headingLabel, *roadLabel, *inRoadTitle, *inRoadLabel,
-    *mountainBox, *mountainTitle, *mountainRoad, *mountainBend, *fuelLabel, *batteryLabel,
-    *batteryDetail;
+    *mountainBox, *mountainTitle, *mountainRoad, *mountainBend, *speedBox, *speedValue;
 std::vector<lv_obj_t *> panelTitles;
+
+// The Cluster page, which covers the whole screen when it shows
+struct Gauge {
+  lv_obj_t *arc, *value, *unit, *title, *detail;
+};
+lv_obj_t *cluster, *clusterClock, *clusterServer, *clusterGps, *dialObj, *dialArc, *dialValue,
+    *dialUnit, *clusterRoad;
+Gauge fuelGauge, batteryGauge;
 
 // ── Drawing helpers ─────────────────────────────────────────────────────────
 lv_coord_t clampCoord(double v) {
@@ -457,6 +481,35 @@ void drawCompass(lv_event_t *e) {
   if (panelHeading(d)) drawArrow(ctx, cx, cy, d, 14, kOwnColour);
 }
 
+// ── The Cluster page's speed dial ───────────────────────────────────────────
+// Compass-style angle on the dial for a speed: 0 at the bottom left, the top
+// speed at the bottom right, 270 degrees in all
+float dialAngle(float kmh) { return 225.0f + kmh / CLUSTER_MAX_KMH * 270.0f; }
+
+void drawDial(lv_event_t *e) {
+  lv_draw_ctx_t *ctx = lv_event_get_draw_ctx(e);
+  lv_area_t a;
+  lv_obj_get_coords(dialObj, &a);
+  lv_coord_t cx = (a.x1 + a.x2) / 2, cy = (a.y1 + a.y2) / 2;
+  drawCircle(ctx, cx, cy, kDialDiscR, pal->surface);
+
+  // A tick and a number every 20 km/h, a small tick every 10
+  for (int kmh = 0; kmh <= CLUSTER_MAX_KMH; kmh += 10) {
+    float r = dialAngle(kmh) * static_cast<float>(M_PI) / 180.0f;
+    float s = sinf(r), c = cosf(r);
+    bool major = kmh % 20 == 0;
+    float in = major ? kDialTickIn : kDialTickIn + 4;
+    drawLine(ctx, cx + in * s, cy - in * c, cx + kDialTickOut * s, cy - kDialTickOut * c, pal->muted,
+             major ? 2 : 1);
+    if (major) {
+      char text[8];
+      snprintf(text, sizeof(text), "%d", kmh);
+      lv_coord_t x = cx + kDialNumberR * s, y = cy - kDialNumberR * c;
+      drawText(ctx, x - 16, y - 7, 32, text, pal->muted, &lv_font_montserrat_12);
+    }
+  }
+}
+
 // ── Building widgets ────────────────────────────────────────────────────────
 lv_obj_t *plainBox(lv_obj_t *parent) {
   lv_obj_t *o = lv_obj_create(parent);
@@ -499,6 +552,122 @@ void setStatusLabel(lv_obj_t *l, const char *text, uint32_t colour) {
   lv_obj_set_style_text_color(l, col(colour), 0);
 }
 
+// Only touch a label when its text or colour actually changes: these are
+// updated every loop, and each change redraws part of the screen
+void setLabel(lv_obj_t *l, const char *text, uint32_t colour) {
+  if (strcmp(lv_label_get_text(l), text) != 0) lv_label_set_text(l, text);
+  if (lv_obj_get_style_text_color(l, 0).full != col(colour).full) {
+    lv_obj_set_style_text_color(l, col(colour), 0);
+  }
+}
+
+void setArc(lv_obj_t *arc, int value, uint32_t colour) {
+  lv_arc_set_value(arc, value);  // only redraws when the value changes
+  if (lv_obj_get_style_arc_color(arc, LV_PART_INDICATOR).full != col(colour).full) {
+    lv_obj_set_style_arc_color(arc, col(colour), LV_PART_INDICATOR);
+  }
+}
+
+// A label of a fixed width, centred on cx, its top at y
+lv_obj_t *centredLabel(lv_obj_t *parent, const lv_font_t *font, lv_coord_t cx, lv_coord_t y,
+                       lv_coord_t w, const char *text = "") {
+  lv_obj_t *l = label(parent, font, text);
+  lv_obj_set_width(l, w);
+  lv_obj_set_pos(l, cx - w / 2, y);
+  lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+  lv_label_set_long_mode(l, LV_LABEL_LONG_CLIP);
+  return l;
+}
+
+// A 270-degree ring open at the bottom, like a car's gauges
+lv_obj_t *ringArc(lv_obj_t *parent, lv_coord_t cx, lv_coord_t cy, lv_coord_t r, lv_coord_t width,
+                  int max, uint32_t colour) {
+  lv_obj_t *a = lv_arc_create(parent);
+  lv_obj_remove_style_all(a);
+  lv_obj_clear_flag(a, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_size(a, 2 * r, 2 * r);
+  lv_obj_set_pos(a, cx - r, cy - r);
+  lv_arc_set_rotation(a, 135);
+  lv_arc_set_bg_angles(a, 0, 270);
+  lv_arc_set_range(a, 0, max);
+  lv_arc_set_value(a, 0);
+  for (lv_part_t part : {LV_PART_MAIN, LV_PART_INDICATOR}) {
+    lv_obj_set_style_arc_width(a, width, part);
+    lv_obj_set_style_arc_rounded(a, true, part);
+    lv_obj_set_style_arc_opa(a, LV_OPA_COVER, part);
+  }
+  lv_obj_set_style_arc_color(a, col(pal->border), LV_PART_MAIN);
+  lv_obj_set_style_arc_color(a, col(colour), LV_PART_INDICATOR);
+  return a;
+}
+
+Gauge sideGauge(lv_coord_t cx, const char *title) {
+  Gauge g;
+  g.arc = ringArc(cluster, cx, kSideCy, kSideR, kSideRing, 100, kGreen);
+  g.value = centredLabel(cluster, &lv_font_montserrat_28, cx, kSideCy - 22, 2 * kSideR - 20, "--");
+  g.unit = centredLabel(cluster, &lv_font_montserrat_12, cx, kSideCy + 10, 40, "%");
+  g.title = centredLabel(cluster, &lv_font_montserrat_12, cx, kSideCy + kSideR + 6, 120, title);
+  g.detail = centredLabel(cluster, &lv_font_montserrat_14, cx, kSideCy + kSideR + 22, 136);
+  lv_obj_set_style_text_color(g.unit, col(pal->muted), 0);
+  lv_obj_set_style_text_color(g.title, col(pal->muted), 0);
+  lv_obj_set_style_text_letter_space(g.title, 1, 0);
+  return g;
+}
+
+// ── Speed ───────────────────────────────────────────────────────────────────
+// Straight from the main unit when it's on the hotspot, otherwise the
+// server's speed for this car
+bool currentKmh(float &kmh) {
+  if (localSpeedFresh) {
+    kmh = localSpeedMps * 3.6f;
+  } else if (haveFleet && fleet.own.active && fleet.own.hasSpeed) {
+    kmh = fleet.own.speed * 3.6f;
+  } else {
+    return false;
+  }
+  if (kmh < 2) kmh = 0;  // GPS wanders a little while standing still
+  return true;
+}
+
+void refreshSpeed() {
+  float kmh;
+  char text[8] = "--";
+  int dial = 0;
+  if (currentKmh(kmh)) {
+    snprintf(text, sizeof(text), "%d", static_cast<int>(lroundf(kmh)));
+    dial = std::min(static_cast<int>(lroundf(kmh)), CLUSTER_MAX_KMH);
+  }
+  setLabel(dialValue, text, pal->text);
+  setArc(dialArc, dial, kOwnColour);
+  setLabel(speedValue, text, pal->text);
+}
+
+// ── Which page shows ────────────────────────────────────────────────────────
+// At a narrow road's entrance, inside one, or with any alert to show: so a
+// warning such as a hairpin's is never hidden behind the Cluster page
+bool narrowPageWanted() {
+  if (!haveFleet || !fleet.own.active) return false;
+  const OwnVehicle &own = fleet.own;
+  return view.show || !own.currentRoads.empty() || own.hasEntranceRoad ||
+         isInsideRoadAlert(own.alert.kind);
+}
+
+void updatePage() {
+  uint32_t now = millis();
+  if (narrowPageWanted()) {
+    narrowEverWanted = true;
+    lastNarrowWantedMs = now;
+  }
+  bool want = narrowEverWanted && now - lastNarrowWantedMs < NARROW_PAGE_HOLD_MS;
+  if (want == narrowPage) return;
+  narrowPage = want;
+  if (narrowPage) {
+    lv_obj_add_flag(cluster, LV_OBJ_FLAG_HIDDEN);
+  } else {
+    lv_obj_clear_flag(cluster, LV_OBJ_FLAG_HIDDEN);
+  }
+}
+
 void refreshPanel() {
   const OwnVehicle &own = fleet.own;
   bool live = haveFleet && own.active && own.hasPosition;
@@ -518,6 +687,23 @@ void refreshPanel() {
                                                                  : "Narrow road");
   } else {
     lv_label_set_text(roadLabel, own.mountain.active ? "Ghat road" : "Regular road");
+  }
+
+  // The Cluster page's bottom line: "NE 52° • Regular road", or why
+  // there's no car yet
+  std::string reason = problem;
+  if (reason.empty() && haveFleet && !own.active) reason = "No position from the main unit yet";
+  if (!reason.empty()) {
+    setLabel(clusterRoad, reason.substr(0, reason.find('\n')).c_str(), kAmber);
+  } else {
+    char line[64];
+    if (panelHeading(d)) {
+      snprintf(line, sizeof(line), "%s %d° \xE2\x80\xA2 %s", compassName(d),
+               static_cast<int>(lroundf(d)) % 360, lv_label_get_text(roadLabel));
+    } else {
+      snprintf(line, sizeof(line), "%s", live ? lv_label_get_text(roadLabel) : "");
+    }
+    setLabel(clusterRoad, line, pal->muted);
   }
 
   // Vehicles in the same narrow road, nearest first
@@ -618,6 +804,11 @@ void refreshStatus() {
   if (!haveFleet || !own.active) setStatusLabel(gpsLabel, LV_SYMBOL_GPS " No GPS", pal->muted);
   else if (own.weakSignal) setStatusLabel(gpsLabel, LV_SYMBOL_GPS " Weak", kAmber);
   else setStatusLabel(gpsLabel, LV_SYMBOL_GPS " Live", kGreen);
+
+  // The same on the Cluster page
+  setStatusLabel(clusterServer, lv_label_get_text(serverLabel), serverOnline ? kGreen : kAmber);
+  uint32_t gpsColour = !haveFleet || !own.active ? pal->muted : own.weakSignal ? kAmber : kGreen;
+  setStatusLabel(clusterGps, lv_label_get_text(gpsLabel), gpsColour);
 
   // Why there's no car on the map
   std::string reason = problem;
@@ -783,14 +974,60 @@ void uiBegin() {
   lv_obj_set_width(mountainBend, LV_PCT(100));
   lv_label_set_long_mode(mountainBend, LV_LABEL_LONG_WRAP);
 
-  panelTitle("FUEL \xE2\x80\xA2 BATTERY");
-  fuelLabel = label(panel, &lv_font_montserrat_14);
-  batteryLabel = label(panel, &lv_font_montserrat_14);
-  batteryDetail = label(panel, &lv_font_montserrat_12);
-  for (lv_obj_t *l : {fuelLabel, batteryLabel, batteryDetail}) {
-    lv_obj_set_width(l, LV_PCT(100));
-    lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
-  }
+  // Speed, in a box at the bottom: a spacer above it takes up any room left
+  lv_obj_t *spacer = plainBox(panel);
+  lv_obj_set_width(spacer, LV_PCT(100));
+  lv_obj_set_flex_grow(spacer, 1);
+  speedBox = plainBox(panel);
+  lv_obj_set_size(speedBox, LV_PCT(100), LV_SIZE_CONTENT);
+  lv_obj_set_style_radius(speedBox, 10, 0);
+  lv_obj_set_style_border_width(speedBox, 1, 0);
+  lv_obj_set_style_border_color(speedBox, col(pal->border), 0);
+  lv_obj_set_style_bg_opa(speedBox, LV_OPA_COVER, 0);
+  lv_obj_set_style_bg_color(speedBox, col(pal->background), 0);
+  lv_obj_set_style_pad_all(speedBox, 6, 0);
+  lv_obj_set_flex_flow(speedBox, LV_FLEX_FLOW_ROW_WRAP);
+  lv_obj_set_flex_align(speedBox, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_START);
+  lv_obj_set_style_pad_column(speedBox, 4, 0);
+  lv_obj_t *speedTitle = label(speedBox, &lv_font_montserrat_12, "SPEED");
+  lv_obj_set_width(speedTitle, LV_PCT(100));
+  panelTitles.push_back(speedTitle);
+  speedValue = label(speedBox, &lv_font_montserrat_28, "--");
+  lv_obj_t *speedUnit = label(speedBox, &lv_font_montserrat_14, "km/h");
+  lv_obj_set_style_pad_bottom(speedUnit, 4, 0);
+
+  // Cluster page: over everything else, the whole screen
+  cluster = plainBox(screen);
+  lv_obj_set_pos(cluster, 0, 0);
+  lv_obj_set_size(cluster, LCD_WIDTH, LCD_HEIGHT);
+  lv_obj_set_style_bg_opa(cluster, LV_OPA_COVER, 0);
+  lv_obj_set_style_bg_color(cluster, col(pal->background), 0);
+  lv_obj_set_style_text_color(cluster, col(pal->text), 0);
+
+  clusterClock = centredLabel(cluster, &lv_font_montserrat_16, LCD_WIDTH / 2, 8, 80, "--:--");
+  lv_obj_t *statusRow = plainBox(cluster);
+  lv_obj_set_size(statusRow, 170, 20);
+  lv_obj_set_pos(statusRow, LCD_WIDTH - 170 - 8, 9);
+  lv_obj_set_flex_flow(statusRow, LV_FLEX_FLOW_ROW);
+  lv_obj_set_flex_align(statusRow, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_column(statusRow, 10, 0);
+  clusterServer = label(statusRow, &lv_font_montserrat_12);
+  clusterGps = label(statusRow, &lv_font_montserrat_12);
+
+  dialObj = plainBox(cluster);
+  lv_obj_set_size(dialObj, 2 * kDialR, 2 * kDialR);
+  lv_obj_set_pos(dialObj, kDialCx - kDialR, kDialCy - kDialR);
+  lv_obj_add_event_cb(dialObj, drawDial, LV_EVENT_DRAW_MAIN, nullptr);
+  dialArc = ringArc(cluster, kDialCx, kDialCy, kDialR, kDialRing, CLUSTER_MAX_KMH, kOwnColour);
+  dialValue = centredLabel(cluster, &lv_font_montserrat_48, kDialCx, kDialCy - 34, 120, "--");
+  dialUnit = centredLabel(cluster, &lv_font_montserrat_16, kDialCx, kDialCy + 18, 80, "km/h");
+  lv_obj_set_style_text_color(dialUnit, col(pal->muted), 0);
+
+  fuelGauge = sideGauge(kFuelCx, "FUEL");
+  batteryGauge = sideGauge(kBatteryCx, "BATTERY");
+
+  clusterRoad = centredLabel(cluster, &lv_font_montserrat_14, LCD_WIDTH / 2, LCD_HEIGHT - 26,
+                             LCD_WIDTH - 40);
 
   applyTheme();
   refreshPanel();
@@ -798,6 +1035,7 @@ void uiBegin() {
   uiShowBattery(false, false, 0, 0, -1, -1, false);
   refreshCard();
   refreshStatus();
+  refreshSpeed();
 }
 
 void uiShowFleet(const Fleet &f) {
@@ -807,6 +1045,8 @@ void uiShowFleet(const Fleet &f) {
   refreshCard();
   refreshPanel();
   refreshStatus();
+  refreshSpeed();
+  updatePage();
   lv_obj_invalidate(mapObj);
 }
 
@@ -818,10 +1058,12 @@ void uiShowStatus(bool online, const std::string &p) {
     haveFleet = false;
     view = AlertView();
     refreshCard();
-    refreshPanel();
     lv_obj_invalidate(mapObj);
   }
+  refreshPanel();
   refreshStatus();
+  refreshSpeed();
+  updatePage();
 }
 
 void uiShowLocalHeading(bool fresh, float heading) {
@@ -832,67 +1074,66 @@ void uiShowLocalHeading(bool fresh, float heading) {
   refreshPanel();
 }
 
-namespace {
-
-// Only touch a label when its text or colour actually changes
-void setLabel(lv_obj_t *l, const char *text, uint32_t colour) {
-  if (strcmp(lv_label_get_text(l), text) != 0) lv_label_set_text(l, text);
-  lv_obj_set_style_text_color(l, col(colour), 0);
+void uiShowLocalSpeed(bool fresh, float speedMps) {
+  bool changed = fresh != localSpeedFresh || (fresh && fabsf(speedMps - localSpeedMps) >= 0.1f);
+  if (!changed) return;
+  localSpeedFresh = fresh;
+  localSpeedMps = speedMps;
+  refreshSpeed();
 }
 
-}  // namespace
-
 void uiShowFuel(bool fresh, bool ok, bool calibrated, float percent, float litres, bool low) {
-  char text[48];
-  uint32_t colour = pal->text;
+  char value[8] = "--", detail[32];
+  uint32_t arcColour = kGreen, detailColour = pal->text;
+  int arc = 0;
   if (!fresh) {
-    snprintf(text, sizeof(text), "Fuel: no reading");
-    colour = pal->muted;
+    snprintf(detail, sizeof(detail), "No reading");
+    detailColour = pal->muted;
   } else if (!ok) {
-    snprintf(text, sizeof(text), "Fuel: sensor not reading");
-    colour = kAmber;
+    snprintf(detail, sizeof(detail), "Sensor off");
+    detailColour = kAmber;
   } else if (!calibrated || percent < 0) {
-    snprintf(text, sizeof(text), "Fuel: set empty and full");
-    colour = pal->muted;
-  } else if (litres >= 0) {
-    snprintf(text, sizeof(text), "Fuel %.0f%% \xE2\x80\xA2 %.1f L%s", percent, litres, low ? " \xE2\x80\xA2 LOW" : "");
-    colour = low ? kRed : kGreen;
+    snprintf(detail, sizeof(detail), "Set empty, full");
+    detailColour = pal->muted;
   } else {
-    snprintf(text, sizeof(text), "Fuel %.0f%%%s", percent, low ? " \xE2\x80\xA2 LOW" : "");
-    colour = low ? kRed : kGreen;
+    snprintf(value, sizeof(value), "%.0f", percent);
+    arc = static_cast<int>(lroundf(percent));
+    arcColour = low ? kRed : kGreen;
+    if (litres >= 0) {
+      snprintf(detail, sizeof(detail), "%s%.1f L", low ? "LOW \xE2\x80\xA2 " : "", litres);
+    } else {
+      snprintf(detail, sizeof(detail), "%s", low ? "LOW" : "");
+    }
+    if (low) detailColour = kRed;
   }
-  setLabel(fuelLabel, text, colour);
+  setLabel(fuelGauge.value, value, pal->text);
+  setLabel(fuelGauge.detail, detail, detailColour);
+  setArc(fuelGauge.arc, arc, arcColour);
 }
 
 void uiShowBattery(bool fresh, bool ok, float volts, float amps, float percent,
                    float minutesLeft, bool low) {
-  char text[48], detail[64];
-  uint32_t colour = pal->text;
-  detail[0] = '\0';
+  (void)amps;
+  (void)minutesLeft;
+  char value[8] = "--", detail[32];
+  uint32_t arcColour = kGreen, detailColour = pal->text;
+  int arc = 0;
   if (!fresh) {
-    snprintf(text, sizeof(text), "Battery: no reading");
-    colour = pal->muted;
-  } else if (!ok) {
-    snprintf(text, sizeof(text), "Battery: not connected");
-    colour = kAmber;
+    snprintf(detail, sizeof(detail), "No reading");
+    detailColour = pal->muted;
+  } else if (!ok || percent < 0) {
+    snprintf(detail, sizeof(detail), "Not connected");
+    detailColour = kAmber;
   } else {
-    snprintf(text, sizeof(text), "Battery %.0f%%%s", percent, low ? " \xE2\x80\xA2 LOW" : "");
-    colour = low ? kRed : (percent < 40 ? kAmber : kGreen);
-    if (minutesLeft >= 0) {
-      int m = static_cast<int>(lroundf(minutesLeft));
-      snprintf(detail, sizeof(detail), "%.1f V \xE2\x80\xA2 %.2f A \xE2\x80\xA2 %dh %02dm left", volts,
-               amps, m / 60, m % 60);
-    } else {
-      snprintf(detail, sizeof(detail), "%.1f V \xE2\x80\xA2 %.2f A", volts, amps);
-    }
+    snprintf(value, sizeof(value), "%.0f", percent);
+    arc = static_cast<int>(lroundf(percent));
+    arcColour = low ? kRed : (percent < 40 ? kAmber : kGreen);
+    snprintf(detail, sizeof(detail), "%s%.1f V", low ? "LOW \xE2\x80\xA2 " : "", volts);
+    if (low) detailColour = kRed;
   }
-  setLabel(batteryLabel, text, colour);
-  setLabel(batteryDetail, detail, pal->muted);
-  if (detail[0]) {
-    lv_obj_clear_flag(batteryDetail, LV_OBJ_FLAG_HIDDEN);
-  } else {
-    lv_obj_add_flag(batteryDetail, LV_OBJ_FLAG_HIDDEN);
-  }
+  setLabel(batteryGauge.value, value, pal->text);
+  setLabel(batteryGauge.detail, detail, detailColour);
+  setArc(batteryGauge.arc, arc, arcColour);
 }
 
 void uiTick() {
@@ -908,6 +1149,14 @@ void uiTick() {
   if (now - lastClockMs >= 1000) {
     lastClockMs = now;
     struct tm t;
-    if (getLocalTime(&t, 0)) lv_label_set_text_fmt(clockLabel, "%02d:%02d", t.tm_hour, t.tm_min);
+    if (getLocalTime(&t, 0)) {
+      char text[8];
+      snprintf(text, sizeof(text), "%02d:%02d", t.tm_hour, t.tm_min);
+      setLabel(clockLabel, text, pal->text);
+      setLabel(clusterClock, text, pal->text);
+    }
   }
+
+  // Back to the Cluster page a little after leaving the narrow road
+  updatePage();
 }
