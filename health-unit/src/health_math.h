@@ -38,33 +38,124 @@ float fuelLitres(const FuelCurve &curve, float percent);
 
 // The battery's voltage from the voltage sensor: the millivolts on the
 // ESP32 pin x the divider's ratio x a small trim (set by the vcal command
-// against a multimeter or the INA219; 1.0 until then)
+// against a multimeter; 1.0 until then)
 float batteryVoltsFromPin(float pinMillivolts, float ratio, float trim);
+
+// ── ACS712 current sensor ───────────────────────────────────────────────────
+
+// How the ACS712's reading is turned into milliamps. Its OUT gives
+// zeroRatio x its supply at 0 A (about half), and mvPerAmp x supply / 5 V
+// more for each amp, so both follow the supply voltage.
+struct CurrentCalibration {
+  float zeroRatio = 0.5f;  // OUT / supply at 0 A, measured by the zero command
+  float trim = 1.0f;       // sensitivity correction, set by the ical command
+  float direction = 1.0f;  // -1 if the battery wires go through it backwards (iflip)
+};
+
+// The ACS712's supply in millivolts, from its divider's pin, or 5000 when
+// the reading is outside 4.0 to 5.6 V (the divider isn't wired)
+float acsSupplyMv(float vccPinMv, float vccRatio, bool *measured = nullptr);
+
+// Milliamps through the ACS712, positive while the battery discharges.
+// outPinMv: the ESP32 pin after the OUT divider (outRatio, 0.5 for 10k/10k).
+// Readings within deadbandMa of 0 count as 0.
+float acsMilliamps(float outPinMv, float outRatio, float supplyMv, float mvPerAmp,
+                   const CurrentCalibration &cal, float deadbandMa);
+
+// The zero ratio to save when no current flows: OUT / supply
+float acsZeroRatio(float outPinMv, float outRatio, float supplyMv);
+
+// False when OUT reads nothing like a working ACS712 (more than 1 V from
+// half its supply at the ESP32 pin side): unplugged or not powered
+bool acsLooksConnected(float outPinMv, float outRatio, float supplyMv);
+
+// ── Battery: SOC and SOH ────────────────────────────────────────────────────
 
 // Charge of one 18650 cell from its voltage at rest, 0 to 100
 float cellPercentFromVoltage(float cellVolts);
 
-// Keeps the battery's charge: starts from the voltage, then counts the
-// current going out (the way phones do), and drifts back towards the
-// voltage estimate while the load is light, so it doesn't wander. With no
-// current reading (INA219 missing) pass 0 mA: it then follows the voltage.
-class BatteryGauge {
+// The battery's state, worked out from its voltage and the current:
+//
+//   SOC (state of charge), 0 to 100 %: how full it is now, the battery
+//   percentage. Starts from the resting voltage, then counts the charge
+//   going out and in (coulomb counting), corrected by the voltage whenever
+//   the battery rests. "Resting" means a light load, under a 20th of the
+//   capacity (150 mA for 3000 mAh) for 2 minutes: the ESP32 alone draws
+//   less, so the voltage (allowing for the internal resistance) still shows
+//   the charge well.
+//
+//   SOH (state of health), 0 to 100 %: how much charge it holds when full
+//   today, against when new (BATTERY_MAH). Cells lose capacity with age.
+//   Learnt two ways:
+//     - on its own: each time the battery rests at two quite different
+//       charges, it compares the charge counted between them with the
+//       change in SOC the resting voltage shows
+//     - exactly, by a capacity test: from full, discharge to empty while
+//       it counts the charge
+//   Until one of those happens it assumes 100 % (sohMeasured() is false).
+//
+//   Internal resistance: learnt from how much the voltage dips when the
+//   current jumps. Used to judge the resting voltage under load.
+class BatteryModel {
  public:
-  void configure(int cellsInSeries, float capacityMah);
+  enum class TestState { Idle, Running, Done, Failed };
+
+  static constexpr uint32_t kRestMs = 120000;  // a light load for 2 minutes = resting
+  static constexpr float kMinSocStep = 25;     // SOC change needed to learn capacity
+
+  void configure(int cellsInSeries, float designMah);
+  // Values learnt before, from flash. 0 for "not learnt yet".
+  void restore(float learntMah, float resistanceOhm);
+  void forgetLearnt();  // back to an assumed SOH of 100 %
+
   // volts: the whole pack. milliamps: positive while discharging.
   void update(float volts, float milliamps, uint32_t dtMs);
 
   bool started() const { return started_; }
-  float percent() const { return percent_; }
+  float soc() const { return soc_; }
+  float soh() const;
+  bool sohMeasured() const { return learntMah_ > 0; }
+  float designMah() const { return designMah_; }
+  float capacityMah() const { return learntMah_ > 0 ? learntMah_ : designMah_; }
+  float remainingMah() const { return soc_ / 100.0f * capacityMah(); }
+  float resistanceOhm() const { return resistance_; }  // 0 until learnt
+  bool resting() const { return restMs_ >= kRestMs; }
+  int cells() const { return cells_; }
+  float cellVolts(float volts) const { return volts / cells_; }
   // Minutes until empty at this current, or -1 when not discharging
   float minutesLeft(float milliamps) const;
-  float cellVolts(float volts) const { return volts / cells_; }
-  int cells() const { return cells_; }
-  float capacityMah() const { return capacityMah_; }
+
+  // True once after a new capacity or resistance was learnt, so it can be
+  // saved
+  bool takeLearnt();
+
+  // Capacity test: start with a full battery, then run it down to empty
+  // (a cell at CELL_CUTOFF_V under load) without charging
+  bool startCapacityTest(float cutoffCellVolts);  // false if the battery isn't full enough
+  void cancelCapacityTest();
+  TestState testState() const { return test_; }
+  float testMah() const { return chargeMah_ - testStartMah_; }  // counted so far
 
  private:
+  float restingVolts(float volts, float milliamps) const;
+  float restMa() const;  // below this the battery counts as resting
+  bool learnCapacity(float mah, float socChange, bool exact);
+
   int cells_ = 3;
-  float capacityMah_ = 3000;
+  float designMah_ = 3000;
+  float learntMah_ = 0;
+  float resistance_ = 0;
+  bool learnt_ = false;
+
   bool started_ = false;
-  float percent_ = 0;
+  float soc_ = 0;
+  float chargeMah_ = 0;  // counted since start: + discharged, - charged
+  uint32_t restMs_ = 0;
+  float lastVolts_ = 0, lastMa_ = 0;
+
+  bool haveAnchor_ = false;  // the last resting point, for learning capacity
+  float anchorSoc_ = 0, anchorMah_ = 0;
+
+  TestState test_ = TestState::Idle;
+  float testStartMah_ = 0, testStartSoc_ = 0, testCutoff_ = 3.0f;
 };

@@ -73,6 +73,32 @@ float batteryVoltsFromPin(float pinMillivolts, float ratio, float trim) {
   return pinMillivolts / 1000.0f * ratio * trim;
 }
 
+// ── ACS712 ──────────────────────────────────────────────────────────────────
+
+float acsSupplyMv(float vccPinMv, float vccRatio, bool *measured) {
+  float mv = vccPinMv * vccRatio;
+  bool ok = mv >= 4000 && mv <= 5600;
+  if (measured) *measured = ok;
+  return ok ? mv : 5000;
+}
+
+float acsMilliamps(float outPinMv, float outRatio, float supplyMv, float mvPerAmp,
+                   const CurrentCalibration &cal, float deadbandMa) {
+  float out = outPinMv / outRatio;
+  float zero = cal.zeroRatio * supplyMv;
+  float perAmp = mvPerAmp * supplyMv / 5000.0f * cal.trim;
+  float ma = (out - zero) / perAmp * 1000.0f * cal.direction;
+  return fabsf(ma) < deadbandMa ? 0 : ma;
+}
+
+float acsZeroRatio(float outPinMv, float outRatio, float supplyMv) {
+  return outPinMv / outRatio / supplyMv;
+}
+
+bool acsLooksConnected(float outPinMv, float outRatio, float supplyMv) {
+  return fabsf(outPinMv / outRatio - supplyMv / 2) < 1000;
+}
+
 namespace {
 
 // A typical 18650 at rest: volts, percent
@@ -99,38 +125,152 @@ float cellPercentFromVoltage(float v) {
   return 100;
 }
 
-void BatteryGauge::configure(int cellsInSeries, float capacityMah) {
+// ── Battery model ───────────────────────────────────────────────────────────
+
+namespace {
+
+constexpr float kMinStepMa = 400;      // a current jump this big measures the resistance
+constexpr float kDefaultCellOhm = 0.06f;
+constexpr float kMinCapacity = 0.5f;   // learnt capacity must be 50 % ...
+constexpr float kMaxCapacity = 1.15f;  // ... to 115 % of new, or it's ignored
+
+}  // namespace
+
+void BatteryModel::configure(int cellsInSeries, float designMah) {
   cells_ = cellsInSeries < 1 ? 1 : cellsInSeries;
-  capacityMah_ = capacityMah < 100 ? 100 : capacityMah;
+  designMah_ = designMah < 100 ? 100 : designMah;
   started_ = false;
+  haveAnchor_ = false;
+  restMs_ = 0;
+  test_ = TestState::Idle;
 }
 
-void BatteryGauge::update(float volts, float milliamps, uint32_t dtMs) {
-  float fromVoltage = cellPercentFromVoltage(volts / cells_);
+void BatteryModel::restore(float learntMah, float resistanceOhm) {
+  learntMah_ = learntMah > 0 ? learntMah : 0;
+  resistance_ = resistanceOhm > 0 ? resistanceOhm : 0;
+}
+
+void BatteryModel::forgetLearnt() {
+  learntMah_ = 0;
+  resistance_ = 0;
+  haveAnchor_ = false;
+}
+
+float BatteryModel::soh() const {
+  if (learntMah_ <= 0) return 100;
+  float s = learntMah_ / designMah_ * 100.0f;
+  return s > 100 ? 100 : s;
+}
+
+float BatteryModel::restMa() const {
+  float ma = capacityMah() / 20.0f;  // a 20th of the capacity: 150 mA for 3000 mAh
+  return ma < 30 ? 30 : ma;
+}
+
+float BatteryModel::restingVolts(float volts, float milliamps) const {
+  float r = resistance_ > 0 ? resistance_ : kDefaultCellOhm * cells_;
+  return volts + milliamps / 1000.0f * r;  // put back the dip the load causes
+}
+
+bool BatteryModel::learnCapacity(float mah, float socChange, bool exact) {
+  if (socChange <= 0) return false;
+  float cap = mah / (socChange / 100.0f);
+  if (cap < designMah_ * kMinCapacity || cap > designMah_ * kMaxCapacity) return false;
+  // A test measures it exactly; the automatic way is averaged in gently
+  learntMah_ = exact || learntMah_ <= 0 ? cap : learntMah_ * 0.7f + cap * 0.3f;
+  learnt_ = true;
+  return true;
+}
+
+void BatteryModel::update(float volts, float milliamps, uint32_t dtMs) {
+  float fromVoltage = cellPercentFromVoltage(restingVolts(volts, milliamps) / cells_);
   if (!started_) {
-    percent_ = fromVoltage;
+    soc_ = fromVoltage;
     started_ = true;
+    lastVolts_ = volts;
+    lastMa_ = milliamps;
     return;
   }
 
-  // Count the charge that went out (or in, if milliamps is negative)
-  float hours = dtMs / 3600000.0f;
-  percent_ -= milliamps * hours / capacityMah_ * 100.0f;
+  // Internal resistance, from the dip when the current jumps suddenly
+  float stepMa = milliamps - lastMa_;
+  if (fabsf(stepMa) >= kMinStepMa && dtMs <= 1000) {
+    float r = -(volts - lastVolts_) / (stepMa / 1000.0f);
+    if (r > 0.005f && r < 2.0f) {
+      resistance_ = resistance_ > 0 ? resistance_ * 0.8f + r * 0.2f : r;
+      learnt_ = true;
+    }
+  }
+  lastVolts_ = volts;
+  lastMa_ = milliamps;
 
-  // Under a light load the voltage is close to the resting voltage, so
-  // lean towards it slowly (over about 5 minutes)
-  if (fabsf(milliamps) < capacityMah_ / 10.0f) {
-    float k = dtMs / 300000.0f;
-    if (k > 1) k = 1;
-    percent_ += (fromVoltage - percent_) * k;
+  // Count the charge that went out (or in, if milliamps is negative)
+  float mah = milliamps * dtMs / 3600000.0f;
+  chargeMah_ += mah;
+  soc_ -= mah / capacityMah() * 100.0f;
+
+  // Resting: the voltage now shows the true charge
+  if (fabsf(milliamps) < restMa()) {
+    restMs_ = restMs_ + dtMs > kRestMs * 2 ? kRestMs * 2 : restMs_ + dtMs;
+  } else {
+    restMs_ = 0;
+  }
+  if (resting()) {
+    // Settle on the voltage's figure over about 30 seconds
+    float k = dtMs / 30000.0f;
+    soc_ += (fromVoltage - soc_) * (k > 1 ? 1 : k);
+
+    // Learn the capacity between two resting points far enough apart
+    if (!haveAnchor_) {
+      haveAnchor_ = true;
+      anchorSoc_ = fromVoltage;
+      anchorMah_ = chargeMah_;
+    } else if (fabsf(fromVoltage - anchorSoc_) >= kMinSocStep) {
+      float counted = chargeMah_ - anchorMah_;
+      float change = anchorSoc_ - fromVoltage;  // + when it went down
+      if (counted * change > 0) learnCapacity(fabsf(counted), fabsf(change), false);
+      anchorSoc_ = fromVoltage;
+      anchorMah_ = chargeMah_;
+    }
+  } else if (fabsf(milliamps) < capacityMah() / 10.0f) {
+    // A light load: lean towards the voltage slowly (over about 10 minutes)
+    float k = dtMs / 600000.0f;
+    soc_ += (fromVoltage - soc_) * (k > 1 ? 1 : k);
   }
 
-  if (percent_ < 0) percent_ = 0;
-  if (percent_ > 100) percent_ = 100;
+  if (soc_ < 0) soc_ = 0;
+  if (soc_ > 100) soc_ = 100;
+
+  // Capacity test: empty when a cell reaches the cut-off under load
+  if (test_ == TestState::Running) {
+    if (milliamps < -restMa()) {
+      test_ = TestState::Failed;  // charged during the test
+    } else if (volts / cells_ <= testCutoff_) {
+      float used = chargeMah_ - testStartMah_;
+      test_ = learnCapacity(used, testStartSoc_, true) ? TestState::Done : TestState::Failed;
+      soc_ = 0;
+    }
+  }
 }
 
-float BatteryGauge::minutesLeft(float milliamps) const {
+bool BatteryModel::startCapacityTest(float cutoffCellVolts) {
+  if (!started_ || soc_ < 90) return false;
+  test_ = TestState::Running;
+  testStartMah_ = chargeMah_;
+  testStartSoc_ = soc_;
+  testCutoff_ = cutoffCellVolts;
+  return true;
+}
+
+void BatteryModel::cancelCapacityTest() { test_ = TestState::Idle; }
+
+bool BatteryModel::takeLearnt() {
+  bool l = learnt_;
+  learnt_ = false;
+  return l;
+}
+
+float BatteryModel::minutesLeft(float milliamps) const {
   if (!started_ || milliamps < 20) return -1;
-  float remainingMah = percent_ / 100.0f * capacityMah_;
-  return remainingMah / milliamps * 60.0f;
+  return remainingMah() / milliamps * 60.0f;
 }

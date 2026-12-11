@@ -53,6 +53,8 @@ void LocalListener::update(uint16_t port) {
       b.amps = doc["amps"] | 0.0f;
       b.watts = doc["watts"] | 0.0f;
       b.percent = doc["percent"] | -1.0f;
+      b.soh = doc["soh"] | -1.0f;
+      b.sohMeasured = doc["sohMeasured"] | false;
       b.minutesLeft = doc["minutesLeft"] | -1.0f;
       b.low = doc["low"] | false;
       b.receivedMs = now;

@@ -44,8 +44,10 @@ void uiShowLocalSpeed(bool fresh, float speedMps);
 // gone quiet.
 // percent and litres are -1 when unknown.
 void uiShowFuel(bool fresh, bool ok, bool calibrated, float percent, float litres, bool low);
+// Battery: percent is the state of charge (SOC); soh the state of health,
+// -1 if unknown, with sohMeasured false while it's only assumed.
 void uiShowBattery(bool fresh, bool ok, float volts, float amps, float percent,
-                   float minutesLeft, bool low);
+                   float minutesLeft, bool low, float soh = -1, bool sohMeasured = false);
 
 // Call often: clock, flashing danger alerts
 void uiTick();

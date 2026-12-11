@@ -2,10 +2,11 @@
 //
 // A separate ESP32 that measures:
 //   - the fuel level of a demo tank, with a water level sensor standing in
-//     the tank (analog input 1)
-//   - the battery's voltage, with a voltage sensor (analog input 2), and its
-//     current with an INA219, and works out its charge and time left
-// and broadcasts both on the hotspot once a second (UDP port 4210), where
+//     the tank (analog input)
+//   - the battery's voltage, with a voltage sensor (analog input), and its
+//     current, with an ACS712 (analog input), and works out its state of
+//     charge (SOC, the battery %), state of health (SOH) and time left
+// and broadcasts them on the hotspot once a second (UDP port 4210), where
 // the car screen hears them.
 //
 // It never talks to the server: the website stays exactly as it is.
@@ -17,36 +18,42 @@
 #include <Preferences.h>
 #include <WiFi.h>
 #include <WiFiUdp.h>
-#include <Wire.h>
 
 #include "analog_inputs.h"
 #include "config.h"
 #include "health_math.h"
-#include "ina219.h"
 #include "secrets.h"
 
 namespace {
 
 WaterSensor water;
-VoltageSensor vsense;
-Ina219 ina;
-BatteryGauge gauge;
+AnalogInput vsense;   // battery voltage sensor
+AnalogInput acsOut;   // ACS712 OUT, halved
+AnalogInput acsVcc;   // the ACS712's 5 V supply, a third
+BatteryModel battery;
 FuelCurve curve;
+CurrentCalibration currentCal;
 WiFiUDP udp;
 Preferences prefs;
 
 const int kLevels[FuelCurve::kPoints] = {0, 25, 50, 75, 100};
 const char *kPointKeys[FuelCurve::kPoints] = {"p0", "p25", "p50", "p75", "p100"};
 
-float vTrim = 1.0f;     // voltage sensor correction, set by the vcal command
-float batteryVolts = 0; // from the voltage sensor
-float inaVolts = 0;     // from the INA219, for checking
-float batteryMa = 0;    // from the INA219; 0 without it
+constexpr uint32_t kSaveLearntEveryMs = 600000;  // flash wears out: save learnt values at most every 10 minutes
+
+float vTrim = 1.0f;       // voltage sensor correction, set by the vcal command
+float batteryVolts = 0;   // from the voltage sensor
+float batteryMa = 0;      // from the ACS712; 0 without it
+float supplyMv = 5000;    // the ACS712's supply
+bool supplyMeasured = false;
+bool currentOk = false;   // the ACS712 answers sensibly
+bool learntPending = false;
+uint32_t lastSaveMs = 0;
 uint32_t lastBatteryMs = 0;
-uint32_t lastInaRetryMs = 0;
 uint32_t lastSendMs = 0;
 uint32_t lastStatusMs = 0;
 uint32_t lastWatchMs = 0;
+BatteryModel::TestState lastTest = BatteryModel::TestState::Idle;
 bool watching = false;
 bool wifiWasUp = false;
 String commandLine;
@@ -62,9 +69,20 @@ void loadSettings() {
   for (int i = 0; i < FuelCurve::kPoints; i++) curve.mv[i] = prefs.getFloat(kPointKeys[i], -1);
   curve.litres = prefs.getFloat("litres", 0);
   vTrim = prefs.getFloat("vtrim", 1.0f);
+  currentCal.zeroRatio = prefs.getFloat("izero", 0.5f);
+  currentCal.trim = prefs.getFloat("itrim", 1.0f);
+  currentCal.direction = prefs.getFloat("idir", 1.0f) < 0 ? -1.0f : 1.0f;
   int cells = prefs.getInt("cells", BATTERY_CELLS);
   float mah = prefs.getFloat("mah", BATTERY_MAH);
-  gauge.configure(cells, mah);
+  battery.configure(cells, mah);
+  battery.restore(prefs.getFloat("capmah", 0), prefs.getFloat("rint", 0));
+}
+
+void saveLearnt() {
+  prefs.putFloat("capmah", battery.sohMeasured() ? battery.capacityMah() : 0);
+  prefs.putFloat("rint", battery.resistanceOhm());
+  learntPending = false;
+  lastSaveMs = millis();
 }
 
 void printSettings() {
@@ -79,45 +97,75 @@ void printSettings() {
   }
   if (curve.litres > 0) Serial.printf(" | capacity %.2f litres", curve.litres);
   Serial.println(curve.valid() ? "" : " | not calibrated: type point 0 ... point 100");
-  Serial.printf("[Battery] %d cells in series, %.0f mAh, voltage trim %.3f\n", gauge.cells(),
-                gauge.capacityMah(), vTrim);
+  Serial.printf("[Battery] %d cells in series, %.0f mAh when new, voltage trim %.3f\n", battery.cells(),
+                battery.designMah(), vTrim);
+  Serial.printf("[Current] ACS712 zero %.4f of its supply, sensitivity trim %.3f%s\n", currentCal.zeroRatio,
+                currentCal.trim, currentCal.direction < 0 ? ", direction flipped" : "");
+}
+
+void printHealth() {
+  if (!battery.started()) {
+    Serial.println("[Health] No battery yet");
+    return;
+  }
+  Serial.printf("[Health] SOC %.0f%% (%.0f of %.0f mAh left)\n", battery.soc(), battery.remainingMah(),
+                battery.capacityMah());
+  if (battery.sohMeasured()) {
+    Serial.printf("[Health] SOH %.0f%%: holds %.0f mAh, against %.0f mAh when new\n", battery.soh(),
+                  battery.capacityMah(), battery.designMah());
+  } else {
+    Serial.println("[Health] SOH not measured yet: assumed 100%. It learns it when the battery rests");
+    Serial.println("         at two quite different charges, or type captest with a full battery");
+  }
+  if (battery.resistanceOhm() > 0) {
+    Serial.printf("[Health] Internal resistance %.0f milliohms (%.0f per cell)\n",
+                  battery.resistanceOhm() * 1000, battery.resistanceOhm() * 1000 / battery.cells());
+  } else {
+    Serial.println("[Health] Internal resistance not measured yet (needs a sudden load change of 0.4 A or more)");
+  }
+  if (battery.testState() == BatteryModel::TestState::Running) {
+    Serial.printf("[Health] Capacity test running: %.0f mAh used so far\n", battery.testMah());
+  }
 }
 
 // ── Readings ────────────────────────────────────────────────────────────────
 
 void updateBattery() {
   uint32_t now = millis();
-
-  if (!ina.ok() && now - lastInaRetryMs > 5000) {
-    lastInaRetryMs = now;
-    if (ina.begin(Wire, INA219_ADDRESS, INA219_SHUNT_OHMS)) {
-      Serial.println("[Battery] INA219 found");
-    }
-  }
-
   if (now - lastBatteryMs < 250) return;
   uint32_t dt = lastBatteryMs ? now - lastBatteryMs : 0;
   lastBatteryMs = now;
 
   batteryVolts = vsense.ok() ? batteryVoltsFromPin(vsense.millivolts(), VSENSE_RATIO, vTrim) : 0;
 
-  batteryMa = 0;
-  inaVolts = 0;
-  if (ina.ok()) {
-    float v, ma;
-    if (ina.read(v, ma)) {
-      inaVolts = v;
-      batteryMa = ma;
-    } else {
-      Serial.println("[Battery] INA219 stopped answering; check SDA, SCL, VCC and GND");
-    }
-  }
+  supplyMv = acsSupplyMv(acsVcc.ok() ? acsVcc.millivolts() : 0, ACS_VCC_RATIO, &supplyMeasured);
+  currentOk = acsOut.ok() && acsLooksConnected(acsOut.millivolts(), ACS_OUT_RATIO, supplyMv);
+  batteryMa = currentOk ? acsMilliamps(acsOut.millivolts(), ACS_OUT_RATIO, supplyMv, ACS_MV_PER_AMP,
+                                       currentCal, ACS_DEADBAND_MA)
+                        : 0;
 
   // Below a volt there's no battery connected: don't invent a charge
-  if (batteryVolts > 1.0f) gauge.update(batteryVolts, batteryMa, dt);
+  if (batteryVolts > 1.0f) battery.update(batteryVolts, batteryMa, dt);
+
+  if (battery.takeLearnt()) learntPending = true;
+  if (learntPending && now - lastSaveMs > kSaveLearntEveryMs) saveLearnt();
+
+  // Say when the capacity test ends
+  BatteryModel::TestState t = battery.testState();
+  if (t != lastTest) {
+    if (t == BatteryModel::TestState::Done) {
+      saveLearnt();
+      Serial.printf("[Health] Capacity test done: the battery holds %.0f mAh, SOH %.0f%%\n",
+                    battery.capacityMah(), battery.soh());
+    } else if (t == BatteryModel::TestState::Failed) {
+      Serial.println("[Health] Capacity test stopped: it was charged during the test, or the result");
+      Serial.println("         was impossible (under 50% or over 115% of new). Try again from full");
+    }
+    lastTest = t;
+  }
 }
 
-bool batteryPresent() { return batteryVolts > 1.0f && gauge.started(); }
+bool batteryPresent() { return batteryVolts > 1.0f && battery.started(); }
 
 float currentFuelPercent() { return water.ok() ? fuelPercent(curve, water.millivolts()) : -1; }
 
@@ -130,7 +178,7 @@ void sendPacket(const char *json) {
 }
 
 void sendReadings() {
-  char msg[256];
+  char msg[320];
 
   float percent = currentFuelPercent();
   float litres = fuelLitres(curve, percent);
@@ -143,14 +191,16 @@ void sendReadings() {
   sendPacket(msg);
 
   bool present = batteryPresent();
-  float minutes = present && ina.ok() ? gauge.minutesLeft(batteryMa) : -1;
+  float soc = present ? battery.soc() : -1.0f;
+  float minutes = present && currentOk ? battery.minutesLeft(batteryMa) : -1;
   snprintf(msg, sizeof(msg),
            "{\"type\":\"battery\",\"ok\":%s,\"volts\":%.2f,\"amps\":%.3f,\"watts\":%.2f,"
-           "\"percent\":%.0f,\"minutesLeft\":%.0f,\"cells\":%d,\"current\":%s,\"low\":%s}",
+           "\"percent\":%.0f,\"soc\":%.1f,\"soh\":%.0f,\"sohMeasured\":%s,\"capacityMah\":%.0f,"
+           "\"minutesLeft\":%.0f,\"cells\":%d,\"current\":%s,\"low\":%s}",
            present ? "true" : "false", batteryVolts, batteryMa / 1000.0f,
-           batteryVolts * batteryMa / 1000.0f, present ? gauge.percent() : -1.0f, minutes,
-           gauge.cells(), ina.ok() ? "true" : "false",
-           present && gauge.percent() < BATTERY_LOW_PERCENT ? "true" : "false");
+           batteryVolts * batteryMa / 1000.0f, soc, soc, present ? battery.soh() : -1.0f,
+           battery.sohMeasured() ? "true" : "false", battery.capacityMah(), minutes, battery.cells(),
+           currentOk ? "true" : "false", present && soc < BATTERY_LOW_PERCENT ? "true" : "false");
   sendPacket(msg);
 }
 
@@ -167,23 +217,25 @@ void printReadings(const char *tag) {
     float l = fuelLitres(curve, p);
     if (l >= 0) Serial.printf(", %.2f L", l);
   }
+
   Serial.print(" | battery: ");
   if (!batteryPresent()) {
     Serial.printf("no battery (%.2f V)", batteryVolts);
   } else {
-    Serial.printf("%.2f V (%.2f V/cell), %.0f%%", batteryVolts, gauge.cellVolts(batteryVolts),
-                  gauge.percent());
-    if (ina.ok()) {
-      Serial.printf(", %.0f mA, %.2f W", batteryMa, batteryVolts * batteryMa / 1000.0f);
-      float m = gauge.minutesLeft(batteryMa);
-      if (m >= 0) Serial.printf(", %.0f min left", m);
-    }
+    Serial.printf("%.2f V (%.2f V/cell), SOC %.0f%%, SOH %s%.0f%%", batteryVolts,
+                  battery.cellVolts(batteryVolts), battery.soc(), battery.sohMeasured() ? "" : "~",
+                  battery.soh());
   }
-  if (ina.ok()) {
-    Serial.printf(" | INA219 %.2f V", inaVolts);
+
+  if (currentOk) {
+    Serial.printf(" | current: %.0f mA, %.2f W", batteryMa, batteryVolts * batteryMa / 1000.0f);
+    float m = batteryPresent() ? battery.minutesLeft(batteryMa) : -1;
+    if (m >= 0) Serial.printf(", %.0f min left", m);
   } else {
-    Serial.print(" | INA219 missing (no current)");
+    Serial.print(" | current: ACS712 missing");
   }
+  Serial.printf(" | 5V rail %.2f V%s", supplyMv / 1000.0f, supplyMeasured ? "" : " (not measured)");
+
   if (strcmp(tag, "Status") == 0) {
     Serial.printf(" | Wi-Fi: %s", WiFi.status() == WL_CONNECTED ? "connected" : "not connected");
   }
@@ -192,18 +244,28 @@ void printReadings(const char *tag) {
 
 void printHelp() {
   Serial.println("Commands (type one, then press Enter):");
-  Serial.println("  point 0    the tank is at 0% now: remember the sensor's reading");
-  Serial.println("  point 25   ... at 25% (also point 50, point 75, point 100)");
-  Serial.println("  empty      the same as point 0");
-  Serial.println("  full       the same as point 100");
-  Serial.println("  litres 1   the tank holds 1 litre when full (to show litres)");
-  Serial.println("  cells 3    the battery has 3 cells in series (2 for 7.4 V, 1 for 3.7 V)");
-  Serial.println("  mah 3000   the battery's capacity in mAh");
-  Serial.println("  vcal 12.43 the battery measures 12.43 V on a multimeter: correct the voltage sensor");
-  Serial.println("  vcal ina   correct the voltage sensor to the INA219's voltage");
-  Serial.println("  watch      show the readings 5 times a second; press Enter to stop");
-  Serial.println("  reset      forget the tank and battery settings");
-  Serial.println("  help       this list");
+  Serial.println("  Tank");
+  Serial.println("    point 0     the tank is at 0% now: remember the sensor's reading");
+  Serial.println("    point 25    ... at 25% (also point 50, point 75, point 100)");
+  Serial.println("    empty/full  the same as point 0 / point 100");
+  Serial.println("    litres 1    the tank holds 1 litre when full (to show litres)");
+  Serial.println("  Battery");
+  Serial.println("    cells 3     the battery has 3 cells in series (1 to 3)");
+  Serial.println("    mah 3000    each cell's capacity when new, in mAh");
+  Serial.println("    vcal 12.43  the battery measures 12.43 V on a multimeter: correct the voltage sensor");
+  Serial.println("  Current (ACS712)");
+  Serial.println("    zero        no current is flowing through the ACS712 now: remember its zero");
+  Serial.println("    ical 0.50   a multimeter in series shows 0.50 A: correct the ACS712");
+  Serial.println("    iflip       discharging shows as negative: swap the direction");
+  Serial.println("  Health");
+  Serial.println("    soh         show SOC, SOH, capacity and internal resistance");
+  Serial.println("    captest     with a full battery: measure its capacity by running it down");
+  Serial.println("    captest stop  cancel the capacity test");
+  Serial.println("    sohreset    forget the learnt capacity (for new cells)");
+  Serial.println("  Other");
+  Serial.println("    watch       show the readings 5 times a second; press Enter to stop");
+  Serial.println("    reset       forget all the settings");
+  Serial.println("    help        this list");
 }
 
 void savePoint(int index) {
@@ -232,22 +294,11 @@ void calibrateVoltage(const String &arg) {
     Serial.printf("[Battery] The voltage sensor reads only %.2f V: connect the battery first\n", raw);
     return;
   }
-
-  float real;
-  if (arg == "ina") {
-    if (!ina.ok() || inaVolts < 3.0f) {
-      Serial.println("[Battery] The INA219 isn't reading the battery; use vcal with a multimeter");
-      return;
-    }
-    real = inaVolts;
-  } else {
-    real = arg.toFloat();
-    if (real < 3.0f) {
-      Serial.println("[Battery] Type the voltage the multimeter shows, such as: vcal 12.43");
-      return;
-    }
+  float real = arg.toFloat();
+  if (real < 3.0f) {
+    Serial.println("[Battery] Type the voltage the multimeter shows, such as: vcal 12.43");
+    return;
   }
-
   float trim = real / raw;
   if (trim < 0.8f || trim > 1.2f) {
     Serial.printf("[Battery] %.2f V against %.2f V is too far off (more than 20%%).\n", real, raw);
@@ -256,9 +307,56 @@ void calibrateVoltage(const String &arg) {
   }
   vTrim = trim;
   prefs.putFloat("vtrim", trim);
-  gauge.configure(gauge.cells(), gauge.capacityMah());  // start the charge again from the corrected voltage
+  battery.configure(battery.cells(), battery.designMah());  // start the SOC again from the corrected voltage
   Serial.printf("[Battery] Saved: the voltage sensor now reads %.2f V\n", real);
-  printSettings();
+}
+
+void zeroCurrent() {
+  if (!acsOut.ok() || !acsLooksConnected(acsOut.millivolts(), ACS_OUT_RATIO, supplyMv)) {
+    Serial.println("[Current] The ACS712 doesn't answer: check its VCC (5V rail), GND and the");
+    Serial.println("          two 10k resistors on OUT, then try again");
+    return;
+  }
+  float ratio = acsZeroRatio(acsOut.millivolts(), ACS_OUT_RATIO, supplyMv);
+  if (ratio < 0.4f || ratio > 0.6f) {
+    Serial.printf("[Current] OUT is %.0f%% of its supply, not about 50%%: is current flowing?\n", ratio * 100);
+    Serial.println("          Disconnect the battery from IP+ / IP-, then type zero again");
+    return;
+  }
+  currentCal.zeroRatio = ratio;
+  prefs.putFloat("izero", ratio);
+  Serial.printf("[Current] Saved: 0 A is %.4f of the supply (%.2f V on the 5V rail)\n", ratio,
+                supplyMv / 1000.0f);
+  if (!supplyMeasured) {
+    Serial.println("[Current] The 5V rail isn't measured (check the 20k/10k divider on VP), so the");
+    Serial.println("          zero moves if the supply changes between USB and the buck converter");
+  }
+}
+
+void calibrateCurrent(const String &arg) {
+  float real = fabsf(arg.toFloat()) * 1000.0f;
+  if (!currentOk) {
+    Serial.println("[Current] The ACS712 doesn't answer; check its wiring first");
+    return;
+  }
+  if (real < 200) {
+    Serial.println("[Current] Type the current the multimeter shows, at least 0.2 A, such as: ical 0.50");
+    return;
+  }
+  float shown = fabsf(batteryMa);
+  if (shown < 100) {
+    Serial.println("[Current] Almost no current shows: is the battery's + wire going through IP+ / IP-?");
+    return;
+  }
+  float trim = currentCal.trim * shown / real;
+  if (trim < 0.7f || trim > 1.3f) {
+    Serial.printf("[Current] %.0f mA against %.0f mA is too far off (more than 30%%).\n", real, shown);
+    Serial.println("          Type zero first with no current, and check the number you typed");
+    return;
+  }
+  currentCal.trim = trim;
+  prefs.putFloat("itrim", trim);
+  Serial.printf("[Current] Saved: the ACS712 now reads %.0f mA\n", real);
 }
 
 void runCommand(String cmd) {
@@ -303,7 +401,7 @@ void runCommand(String cmd) {
       Serial.println("          (the voltage sensor can't read 4 or more on the ESP32)");
       return;
     }
-    gauge.configure(n, gauge.capacityMah());
+    battery.configure(n, battery.designMah());
     prefs.putInt("cells", n);
     printSettings();
   } else if (word == "mah") {
@@ -312,11 +410,44 @@ void runCommand(String cmd) {
       Serial.println("[Battery] Type the capacity in mAh, such as: mah 3000");
       return;
     }
-    gauge.configure(gauge.cells(), mah);
+    battery.configure(battery.cells(), mah);
+    battery.forgetLearnt();  // SOH is measured against this, so start again
     prefs.putFloat("mah", mah);
+    saveLearnt();
     printSettings();
   } else if (word == "vcal") {
     calibrateVoltage(arg);
+  } else if (word == "zero") {
+    zeroCurrent();
+  } else if (word == "ical") {
+    calibrateCurrent(arg);
+  } else if (word == "iflip") {
+    currentCal.direction = -currentCal.direction;
+    prefs.putFloat("idir", currentCal.direction);
+    Serial.printf("[Current] Direction %s: discharging now shows as positive\n",
+                  currentCal.direction < 0 ? "flipped" : "back to normal");
+  } else if (word == "soh") {
+    printHealth();
+  } else if (word == "captest") {
+    if (arg == "stop") {
+      battery.cancelCapacityTest();
+      lastTest = BatteryModel::TestState::Idle;
+      Serial.println("[Health] Capacity test cancelled");
+    } else if (!currentOk) {
+      Serial.println("[Health] The capacity test needs the ACS712 working");
+    } else if (!battery.startCapacityTest(CELL_CUTOFF_V)) {
+      Serial.println("[Health] Charge the battery full first (SOC 90% or more), let it rest a few");
+      Serial.println("         minutes, then type captest again");
+    } else {
+      Serial.printf("[Health] Capacity test started at SOC %.0f%%. Leave the load running, don't\n",
+                    battery.soc());
+      Serial.printf("         charge, and wait until a cell reaches %.1f V. Type soh to see progress\n",
+                    CELL_CUTOFF_V);
+    }
+  } else if (word == "sohreset") {
+    battery.forgetLearnt();
+    saveLearnt();
+    Serial.println("[Health] Forgot the learnt capacity and resistance: SOH assumed 100% again");
   } else if (word == "watch") {
     watching = true;
     Serial.println("[Watch] Press Enter to stop");
@@ -324,7 +455,9 @@ void runCommand(String cmd) {
     prefs.clear();
     curve = FuelCurve();
     vTrim = 1.0f;
-    gauge.configure(BATTERY_CELLS, BATTERY_MAH);
+    currentCal = CurrentCalibration();
+    battery.configure(BATTERY_CELLS, BATTERY_MAH);
+    battery.forgetLearnt();
     Serial.println("[Settings] Cleared");
     printSettings();
   } else if (word == "help") {
@@ -360,16 +493,9 @@ void setup() {
   printSettings();
 
   water.begin(WATER_SIGNAL_PIN, WATER_POWER_PIN);
-  vsense.begin(VSENSE_PIN);
-
-  Wire.begin(INA_SDA_PIN, INA_SCL_PIN);
-  if (ina.begin(Wire, INA219_ADDRESS, INA219_SHUNT_OHMS)) {
-    Serial.println("[Battery] INA219 ready");
-  } else {
-    Serial.println("[Battery] INA219 not found at 0x40: check SDA, SCL, VCC and GND");
-    Serial.println("          (fuel and battery voltage still work without it)");
-  }
-  lastInaRetryMs = millis();
+  vsense.begin(VSENSE_PIN, 250, 16);
+  acsOut.begin(ACS_OUT_PIN, 100, 64);  // the ACS712 is noisy: average more, more often
+  acsVcc.begin(ACS_VCC_PIN, 500, 16);
 
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
@@ -383,6 +509,8 @@ void loop() {
   readSerialCommands();
   water.update();
   vsense.update();
+  acsOut.update();
+  acsVcc.update();
   updateBattery();
 
   bool wifiUp = WiFi.status() == WL_CONNECTED;

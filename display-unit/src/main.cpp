@@ -55,7 +55,7 @@ void loop() {
              f.litres, f.low);
   const BatteryReading &b = local.battery();
   uiShowBattery(b.receivedMs && now - b.receivedMs < HEALTH_FRESH_MS, b.ok, b.volts, b.amps,
-                b.percent, b.minutesLeft, b.low);
+                b.percent, b.minutesLeft, b.low, b.soh, b.sohMeasured);
 
   uiTick();
   displayLoop();

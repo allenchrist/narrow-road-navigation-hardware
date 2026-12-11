@@ -32,7 +32,9 @@ struct BatteryReading {
   float volts = 0;
   float amps = 0;
   float watts = 0;
-  float percent = -1;
+  float percent = -1;      // state of charge (SOC)
+  float soh = -1;          // state of health, -1 if not sent
+  bool sohMeasured = false;  // false: assumed 100% until the health unit learns it
   float minutesLeft = -1;
   bool low = false;
   uint32_t receivedMs = 0;

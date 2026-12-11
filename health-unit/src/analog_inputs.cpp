@@ -5,16 +5,15 @@
 namespace {
 
 constexpr uint32_t kWaterIntervalMs = 500;
-constexpr uint32_t kWaterSettleMs = 10;   // after switching the sensor on
-constexpr uint32_t kVoltageIntervalMs = 250;
-constexpr int kSamples = 16;              // averaged per reading: the ESP32's ADC is noisy
+constexpr uint32_t kWaterSettleMs = 10;  // after switching the sensor on
+constexpr int kWaterSamples = 16;
 
 // The average of several readings, in millivolts. analogReadMilliVolts uses
 // the calibration stored in each ESP32 chip, so it's closer than analogRead.
-float averageMillivolts(int pin) {
+float averageMillivolts(int pin, int samples) {
   uint32_t sum = 0;
-  for (int i = 0; i < kSamples; i++) sum += analogReadMilliVolts(pin);
-  return static_cast<float>(sum) / kSamples;
+  for (int i = 0; i < samples; i++) sum += analogReadMilliVolts(pin);
+  return static_cast<float>(sum) / samples;
 }
 
 }  // namespace
@@ -36,7 +35,7 @@ void WaterSensor::update() {
 
   digitalWrite(power_, HIGH);
   delay(kWaterSettleMs);
-  float mv = averageMillivolts(signal_);
+  float mv = averageMillivolts(signal_, kWaterSamples);
   digitalWrite(power_, LOW);
 
   readings_[next_] = mv;
@@ -46,21 +45,23 @@ void WaterSensor::update() {
 
 float WaterSensor::millivolts() const { return medianOf(readings_, count_); }
 
-// ── Voltage sensor ──────────────────────────────────────────────────────────
+// ── Other analog inputs ─────────────────────────────────────────────────────
 
-void VoltageSensor::begin(int signalPin) {
-  signal_ = signalPin;
-  analogSetPinAttenuation(signal_, ADC_11db);
+void AnalogInput::begin(int pin, uint32_t intervalMs, int samples) {
+  pin_ = pin;
+  intervalMs_ = intervalMs;
+  samples_ = samples < 1 ? 1 : samples;
+  analogSetPinAttenuation(pin_, ADC_11db);
 }
 
-void VoltageSensor::update() {
+void AnalogInput::update() {
   uint32_t now = millis();
-  if (count_ > 0 && now - lastReadMs_ < kVoltageIntervalMs) return;
+  if (count_ > 0 && now - lastReadMs_ < intervalMs_) return;
   lastReadMs_ = now;
 
-  readings_[next_] = averageMillivolts(signal_);
+  readings_[next_] = averageMillivolts(pin_, samples_);
   next_ = (next_ + 1) % kKeep;
   if (count_ < kKeep) count_++;
 }
 
-float VoltageSensor::millivolts() const { return medianOf(readings_, count_); }
+float AnalogInput::millivolts() const { return medianOf(readings_, count_); }

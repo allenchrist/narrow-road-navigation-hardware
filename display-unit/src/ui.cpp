@@ -115,7 +115,7 @@ std::vector<lv_obj_t *> panelTitles;
 
 // The Cluster page, which covers the whole screen when it shows
 struct Gauge {
-  lv_obj_t *arc, *value, *unit, *title, *detail;
+  lv_obj_t *arc, *value, *unit, *title, *detail, *extra;
 };
 lv_obj_t *cluster, *clusterClock, *clusterServer, *clusterGps, *dialObj, *dialArc, *dialValue,
     *dialUnit, *clusterRoad;
@@ -601,13 +601,14 @@ lv_obj_t *ringArc(lv_obj_t *parent, lv_coord_t cx, lv_coord_t cy, lv_coord_t r, 
   return a;
 }
 
-Gauge sideGauge(lv_coord_t cx, const char *title) {
+Gauge sideGauge(lv_coord_t cx, const char *title, const char *unit) {
   Gauge g;
   g.arc = ringArc(cluster, cx, kSideCy, kSideR, kSideRing, 100, kGreen);
   g.value = centredLabel(cluster, &lv_font_montserrat_28, cx, kSideCy - 22, 2 * kSideR - 20, "--");
-  g.unit = centredLabel(cluster, &lv_font_montserrat_12, cx, kSideCy + 10, 40, "%");
+  g.unit = centredLabel(cluster, &lv_font_montserrat_12, cx, kSideCy + 10, 70, unit);
   g.title = centredLabel(cluster, &lv_font_montserrat_12, cx, kSideCy + kSideR + 6, 120, title);
   g.detail = centredLabel(cluster, &lv_font_montserrat_14, cx, kSideCy + kSideR + 22, 136);
+  g.extra = centredLabel(cluster, &lv_font_montserrat_12, cx, kSideCy + kSideR + 42, 136);
   lv_obj_set_style_text_color(g.unit, col(pal->muted), 0);
   lv_obj_set_style_text_color(g.title, col(pal->muted), 0);
   lv_obj_set_style_text_letter_space(g.title, 1, 0);
@@ -1023,8 +1024,8 @@ void uiBegin() {
   dialUnit = centredLabel(cluster, &lv_font_montserrat_16, kDialCx, kDialCy + 18, 80, "km/h");
   lv_obj_set_style_text_color(dialUnit, col(pal->muted), 0);
 
-  fuelGauge = sideGauge(kFuelCx, "FUEL");
-  batteryGauge = sideGauge(kBatteryCx, "BATTERY");
+  fuelGauge = sideGauge(kFuelCx, "FUEL", "%");
+  batteryGauge = sideGauge(kBatteryCx, "BATTERY", "% SOC");
 
   clusterRoad = centredLabel(cluster, &lv_font_montserrat_14, LCD_WIDTH / 2, LCD_HEIGHT - 26,
                              LCD_WIDTH - 40);
@@ -1112,7 +1113,7 @@ void uiShowFuel(bool fresh, bool ok, bool calibrated, float percent, float litre
 }
 
 void uiShowBattery(bool fresh, bool ok, float volts, float amps, float percent,
-                   float minutesLeft, bool low) {
+                   float minutesLeft, bool low, float soh, bool sohMeasured) {
   (void)amps;
   (void)minutesLeft;
   char value[8] = "--", detail[32];
@@ -1134,6 +1135,15 @@ void uiShowBattery(bool fresh, bool ok, float volts, float amps, float percent,
   setLabel(batteryGauge.value, value, pal->text);
   setLabel(batteryGauge.detail, detail, detailColour);
   setArc(batteryGauge.arc, arc, arcColour);
+
+  // State of health: "~" while it's only assumed, amber once it's worn
+  char health[24] = "";
+  uint32_t healthColour = pal->muted;
+  if (fresh && ok && soh >= 0) {
+    snprintf(health, sizeof(health), "SOH %s%.0f%%", sohMeasured ? "" : "~", soh);
+    if (sohMeasured && soh < 80) healthColour = kAmber;
+  }
+  setLabel(batteryGauge.extra, health, healthColour);
 }
 
 void uiTick() {

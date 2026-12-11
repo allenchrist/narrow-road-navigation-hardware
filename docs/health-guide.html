@@ -28,6 +28,9 @@
   --w-wpow: #f08c00;
   --w-wsig: #8e44ad;
   --w-vsig: #15803d;
+  --w-acs: #ca8a04;
+  --w-vcc: #0891b2;
+  --w-5v: #db2777;
   --w-sda: #2563eb;
   --w-scl: #ffffff;
   --w-bat: #c2410c;
@@ -42,7 +45,7 @@
     --accent: #5cc893; --accent-soft: #1d3327; --warn: #f0a070; --warn-soft: #3a2518;
     --code-bg: #1f2923; --pcb: #234836; --pcb-ink: #e8f2ec;
     --rail-plus: #4a2626; --rail-minus: #26324a;
-    --w-gnd: #111111; --w-3v3: #ef4b4b; --w-wpow: #ffa94d; --w-wsig: #b57edc; --w-vsig: #4ade80; --w-sda: #5b8cff; --w-scl: #f4f4f4; --w-bat: #fb923c; --w-edge: #8a978f;
+    --w-gnd: #111111; --w-3v3: #ef4b4b; --w-wpow: #ffa94d; --w-wsig: #b57edc; --w-vsig: #4ade80; --w-acs: #facc15; --w-vcc: #22d3ee; --w-5v: #f472b6; --w-sda: #5b8cff; --w-scl: #f4f4f4; --w-bat: #fb923c; --w-edge: #8a978f;
     color-scheme: dark;
   }
 }
@@ -51,7 +54,7 @@
   --accent: #5cc893; --accent-soft: #1d3327; --warn: #f0a070; --warn-soft: #3a2518;
   --code-bg: #1f2923; --pcb: #234836; --pcb-ink: #e8f2ec;
   --rail-plus: #4a2626; --rail-minus: #26324a;
-  --w-gnd: #111111; --w-3v3: #ef4b4b; --w-wpow: #ffa94d; --w-wsig: #b57edc; --w-vsig: #4ade80; --w-sda: #5b8cff; --w-scl: #f4f4f4; --w-bat: #fb923c; --w-edge: #8a978f;
+  --w-gnd: #111111; --w-3v3: #ef4b4b; --w-wpow: #ffa94d; --w-wsig: #b57edc; --w-vsig: #4ade80; --w-acs: #facc15; --w-vcc: #22d3ee; --w-5v: #f472b6; --w-sda: #5b8cff; --w-scl: #f4f4f4; --w-bat: #fb923c; --w-edge: #8a978f;
   color-scheme: dark;
 }
 
@@ -145,6 +148,7 @@ dl.gloss dd { margin: 0; color: var(--ink); }
 .mod-blue { fill: #1e4fa0; }
 .mod-teal { fill: #137a86; }
 .mod-red { fill: #c0392b; }
+.res { fill: none; stroke: var(--ink); stroke-width: 2.2; stroke-linejoin: round; }
 .stripe { stroke: #d9d9d9; stroke-width: 3; }
 .mod-text { fill: #ffffff; font-family: var(--font-mono); font-size: 12px; }
 .pin { fill: #c9a227; stroke: #7a5f10; stroke-width: 1; }
@@ -187,6 +191,7 @@ html { scroll-behavior: smooth; }
     <li><a href="#tank">Set up the tank</a></li>
     <li><a href="#screen">See it on the screen</a></li>
     <li><a href="#battery">Add the battery (later)</a></li>
+    <li><a href="#health">Battery health: SOC and SOH</a></li>
     <li><a href="#everyday">Every time after</a></li>
     <li><a href="#trouble">When something's wrong</a></li>
     <li><a href="#safety">Safety</a></li>
@@ -199,7 +204,7 @@ html { scroll-behavior: smooth; }
 <header class="intro">
   <div class="eyebrow">Narrow Road Navigation · health unit</div>
   <h1>Building the health unit: fuel level and battery readings</h1>
-  <p>A second ESP32 that measures how full a demo tank is (with a water level sensor) and how much charge the battery has (with a voltage sensor and the INA219), and sends both to the car screen over the hotspot. Every step, in order, for someone who's never wired anything before.</p>
+  <p>A second ESP32 that measures how full a demo tank is (with a water level sensor) and how much charge the battery has (with a voltage sensor and an ACS712 current sensor: its state of charge, SOC, and state of health, SOH), and sends both to the car screen over the hotspot. Every step, in order, for someone who's never wired anything before.</p>
   <p>Tick each step as you finish it; your ticks are remembered in this browser. If a step doesn't turn out as described, stop there and send the message or a photo to Claude. The main unit (GPS and compass) has <a href="build-guide.html">its own guide</a>, and keeps working exactly as before.</p>
 </header>
 
@@ -210,7 +215,8 @@ html { scroll-behavior: smooth; }
     <div class="card"><h4>Second ESP32 DevKit <span class="tag">gets the code</span></h4><p>The same kind of board as the main unit, but a separate one. It reads the sensors, works out fuel % and battery %, and sends them over Wi-Fi once a second.</p></div>
     <div class="card"><h4>Water level sensor <span class="tag no">no code</span></h4><p>The red strip marked <b>Water Sensor</b>, with silver stripes and 3 pins (<code>S + −</code>). The deeper the stripes are in water, the higher the voltage on its S pin. This is the fuel's <b>analog input</b>.</p></div>
     <div class="card"><h4>Voltage sensor <span class="tag no">no code</span></h4><p>The small blue board marked <b>Voltage Sensor</b>, with a blue screw terminal (<code>VCC GND</code>) and 3 pins (<code>− + S</code>). It gives the ESP32 a fifth of the battery's voltage. This is the battery's <b>analog input</b>.</p></div>
-    <div class="card"><h4>INA219 current sensor <span class="tag no">no code</span></h4><p>The small board with the green screw terminal and the <b>R100</b> resistor. Put in the battery's + wire, it measures how much current flows out, so the ESP32 can count the charge used and the time left.</p></div>
+    <div class="card"><h4>ACS712 current sensor (5 A) <span class="tag no">no code</span></h4><p>The small board with the black <b>ACS712</b> chip, a blue screw terminal (<code>IP+ IP−</code>) and 3 pins (<code>VCC OUT GND</code>). Put in the battery's + wire, it measures how much current flows, so the ESP32 can count the charge used, the time left, and how healthy the battery is. It needs <b>5 V</b>, not 3.3 V.</p></div>
+    <div class="card"><h4>5 × 10 kΩ resistors <span class="tag no">no code</span></h4><p>Colour bands <b>brown · black · orange · gold</b>. Two halve the ACS712's output for the ESP32; three let the ESP32 measure the ACS712's 5 V supply, so its readings stay right on USB and on the battery.</p></div>
     <div class="card"><h4>Buck converter <span class="tag no">later</span></h4><p>Turns the battery's higher voltage down to 5 V for the ESP32. Only needed once you run on the battery (stage 10). It must be set with a multimeter first.</p></div>
     <div class="card"><h4>Demo tank <span class="tag no">no code</span></h4><p>A drinking glass or small bottle of <b>water</b>. The sensor only measures along its stripes (about 4 cm), so "full" is water at the top of the stripes. Never a real fuel tank: see <a href="#safety">Safety</a>.</p></div>
     <div class="card"><h4>4 × 18650 cells <span class="tag no">later</span></h4><p>You'll use <b>3</b> in series; the 4th is a spare. Leave them in the bag until stage 10. Everything before that runs from the laptop's USB.</p></div>
@@ -233,9 +239,11 @@ html { scroll-behavior: smooth; }
     <dt>ADC1</dt><dd>The ESP32's analog reader that still works while Wi-Fi is on. Its pins are D32 to D39 (with VP and VN), all on the board's <b>left</b> side.</dd>
     <dt>S</dt><dd>"Signal": the pin on each sensor that carries the reading to the ESP32.</dd>
     <dt>Divider</dt><dd>Two resistors that pass on a fixed share of a voltage. The voltage sensor's pass on a fifth: 12 V on its screws gives 2.4 V on S.</dd>
-    <dt>SDA / SCL</dt><dd>The two wires of <b>I2C</b>, how the INA219 talks, exactly like the compass on the main unit. SDA to SDA, SCL to SCL.</dd>
-    <dt>Vin+ / Vin−</dt><dd>The INA219's two big screw terminals (and the two pins of the same name). The battery's current flows in at Vin+ and out at Vin−.</dd>
-    <dt>Shunt</dt><dd>The tiny 0.1 Ω resistor marked <b>R100</b>. Current through it makes a very small voltage that the INA219 measures.</dd>
+    <dt>IP+ / IP−</dt><dd>The ACS712's two screws. The battery's current flows in at IP+ and out at IP−. It goes through a thick copper track inside the chip, never touching the ESP32's side.</dd>
+    <dt>Zero point</dt><dd>With no current, the ACS712's OUT sits at <b>half its supply</b> (about 2.5 V). Current one way raises it, the other way lowers it: 0.185 V per amp.</dd>
+    <dt>SOC</dt><dd>"State of charge": how full the battery is now, 0 to 100 %. This is the <b>battery percentage</b>, the same as on a phone.</dd>
+    <dt>SOH</dt><dd>"State of health": how much the battery holds when full today, against when it was new. New cells are 100 %; worn ones hold less, and below about 80 % they're due for a change.</dd>
+    <dt>Coulomb counting</dt><dd>Adding up the current over time to know how much charge went out (in mAh), the way phones do.</dd>
     <dt>Series</dt><dd>Cells joined + to −, one after another. Voltages add up: 3 in series is 3 × 3.7 = 11.1 V.</dd>
     <dt>Parallel</dt><dd>Cells side by side, + to + and − to −. Same voltage, more capacity.</dd>
     <dt>mAh</dt><dd>How much charge a cell holds. 3000 mAh gives 300 mA for 10 hours.</dd>
@@ -248,9 +256,13 @@ html { scroll-behavior: smooth; }
   <div class="stage-head"><span class="stage-no">2</span><h2>Prepare the parts</h2></div>
   <ol class="steps">
     <li><input type="checkbox" id="h-prep-pins"><div><b>Check all three sensor boards have their pins fixed on.</b>
-      <p>The water sensor and the voltage sensor have 3 pins each and the INA219 a row of 6, already soldered. Look under each: every pin should have its own shiny solder cone, none touching its neighbour. Loose pins only resting in the holes cause readings that come and go, like the compass did.</p></div></li>
+      <p>The water sensor, the voltage sensor and the ACS712 have 3 pins each, already soldered. Look under each: every pin should have its own shiny solder cone, none touching its neighbour. Loose pins only resting in the holes cause readings that come and go, like the compass did.</p></div></li>
     <li><input type="checkbox" id="h-prep-labels"><div><b>Read the pin labels on the two new sensors.</b>
       <p>Water sensor: <code>S</code>, <code>+</code>, <code>−</code> beside its pins. Voltage sensor: <code>−</code>, <code>+</code>, <code>S</code> on its pins, and <code>VCC</code>, <code>GND</code> on its blue screw terminal. On the voltage sensor the <code>+</code> pin is <b>not used</b>: it connects to nothing inside.</p></div></li>
+    <li><input type="checkbox" id="h-prep-res"><div><b>Find 5 resistors of 10 kΩ.</b>
+      <p>Bands <b>brown · black · orange</b> (and gold). With 5 bands it's <b>brown · black · black · red</b>. If you're unsure, the multimeter on Ω reads about 10.0 k across one. Bend their legs to fit the breadboard's holes.</p></div></li>
+    <li><input type="checkbox" id="h-prep-acs"><div><b>Check the ACS712 says 5A.</b>
+      <p>The chip is marked <code>ACS712ELCTR-05B</code>. A 20A or 30A one works too, but change <code>ACS_MV_PER_AMP</code> in <code>config.h</code> to 100 or 66.</p></div></li>
     <li><input type="checkbox" id="h-prep-tank"><div><b>Pick the demo tank.</b>
       <p>A drinking glass or small bottle, wide enough for the sensor to stand upright in it. Don't fill it yet.</p></div></li>
     <li><input type="checkbox" id="h-prep-table"><div><b>Clear a table, away from the water.</b>
@@ -264,16 +276,16 @@ html { scroll-behavior: smooth; }
   <p>Always go by the <b>printed name</b> beside each pin, not by counting positions.</p>
 
   <h3>ESP32 DevKit (30 pins)</h3>
-  <p>Hold it as before: USB at the bottom, metal can at the top. This time you use <b>both sides</b>: the INA219 and the power on the right (whose bottom pin is <code>3V3</code>), and the two analog sensors on the left, because only the left side has the analog pins that work with Wi-Fi on.</p>
+  <p>Hold it as before: USB at the bottom, metal can at the top. This time you use <b>both sides</b>: 3.3 V power for the water and voltage sensors on the right (whose bottom pin is <code>3V3</code>), and the analog inputs plus <b>5 V</b> for the ACS712 on the left, because only the left side has the analog pins that work with Wi-Fi on.</p>
   <div class="table-box"><table>
     <thead><tr><th>Left side, top → bottom</th><th>Right side, top → bottom</th><th>Used for</th></tr></thead>
     <tbody>
       <tr><td class="mono">EN</td><td class="mono">D23</td><td></td></tr>
-      <tr><td class="mono">VP</td><td class="mono"><b>D22</b></td><td>right: <span class="wire" style="--c: var(--w-scl)">INA219 SCL</span></td></tr>
+      <tr><td class="mono"><b>VP</b></td><td class="mono">D22</td><td>left: <span class="wire" style="--c: var(--w-vcc)">ACS712's 5 V supply</span>, through 20k / 10k</td></tr>
       <tr><td class="mono">VN</td><td class="mono">TX0</td><td>right: leave empty, the USB uses it</td></tr>
       <tr><td class="mono"><b>D34</b></td><td class="mono">RX0</td><td>left: <span class="wire" style="--c: var(--w-wsig)">Water sensor S</span> · right: leave empty</td></tr>
-      <tr><td class="mono"><b>D35</b></td><td class="mono"><b>D21</b></td><td>left: <span class="wire" style="--c: var(--w-vsig)">Voltage sensor S</span> · right: <span class="wire" style="--c: var(--w-sda)">INA219 SDA</span></td></tr>
-      <tr><td class="mono">D32</td><td class="mono">D19</td><td></td></tr>
+      <tr><td class="mono"><b>D35</b></td><td class="mono">D21</td><td>left: <span class="wire" style="--c: var(--w-vsig)">Voltage sensor S</span></td></tr>
+      <tr><td class="mono"><b>D32</b></td><td class="mono">D19</td><td>left: <span class="wire" style="--c: var(--w-acs)">ACS712 OUT</span>, through 10k / 10k</td></tr>
       <tr><td class="mono"><b>D33</b></td><td class="mono">D18</td><td>left: <span class="wire" style="--c: var(--w-wpow)">Water sensor +</span></td></tr>
       <tr><td class="mono">D25</td><td class="mono">D5</td><td></td></tr>
       <tr><td class="mono">D26</td><td class="mono">TX2</td><td></td></tr>
@@ -281,17 +293,17 @@ html { scroll-behavior: smooth; }
       <tr><td class="mono">D14</td><td class="mono">D4</td><td></td></tr>
       <tr><td class="mono">D12</td><td class="mono">D2</td><td>(the blue LED on the board)</td></tr>
       <tr><td class="mono">D13</td><td class="mono">D15</td><td></td></tr>
-      <tr><td class="mono">GND</td><td class="mono"><b>GND</b></td><td><span class="wire" style="--c: var(--w-gnd)">to the − rail</span></td></tr>
-      <tr><td class="mono">VIN</td><td class="mono"><b>3V3</b></td><td><span class="wire" style="--c: var(--w-3v3)">to the + rail</span></td></tr>
+      <tr><td class="mono"><b>GND</b></td><td class="mono"><b>GND</b></td><td>both: <span class="wire" style="--c: var(--w-gnd)">to the − rail</span> on their own side</td></tr>
+      <tr><td class="mono"><b>VIN</b></td><td class="mono"><b>3V3</b></td><td>left: <span class="wire" style="--c: var(--w-5v)">5 V to the left + rail</span> · right: <span class="wire" style="--c: var(--w-3v3)">3.3 V to the right + rail</span></td></tr>
     </tbody>
   </table></div>
   <div class="callout"><strong>The pins say G34 or IO34 instead?</strong>
-    <p>Some boards print <code>G34</code>, <code>IO34</code> or <code>GPIO34</code> for <code>D34</code>. They're the same pin. Look for the numbers 33, 34, 35 on the left and 21, 22 on the right.</p></div>
+    <p>Some boards print <code>G34</code>, <code>IO34</code> or <code>GPIO34</code> for <code>D34</code>. They're the same pin. Look for the numbers 32, 33, 34, 35 on the left. <code>VP</code> is GPIO36; some boards print <code>SVP</code> or <code>36</code>.</p></div>
 
   <div class="grid2">
     <div class="card"><h4>Water sensor: 3 pins</h4><p><code>S</code> the reading · <code>+</code> power in (from D33, only while reading) · <code>−</code> ground</p></div>
     <div class="card"><h4>Voltage sensor: 3 pins + 2 screws</h4><p><code>S</code> the reading · <code>+</code> <b>leave empty</b> · <code>−</code> ground. The screws <code>VCC</code> and <code>GND</code> take the battery's + and −, in stage 10.</p></div>
-    <div class="card"><h4>INA219: 6 pins + 2 screws</h4><p><code>VCC</code> power in · <code>GND</code> ground · <code>SCL</code> clock · <code>SDA</code> data · <code>Vin−</code> and <code>Vin+</code>: the battery path, used in stage 10. The green screw terminal is the same Vin+ and Vin−, for thicker wires.</p></div>
+    <div class="card"><h4>ACS712: 3 pins + 2 screws</h4><p><code>VCC</code> <b>5 V</b> in · <code>OUT</code> the reading · <code>GND</code> ground. The screws <code>IP+</code> and <code>IP−</code> are the battery path, used in stage 10.</p></div>
   </div>
 </section>
 
@@ -301,7 +313,7 @@ html { scroll-behavior: smooth; }
   <div class="callout warn"><strong>USB unplugged the whole time</strong><p>Never add or move a wire while the ESP32 has power. Remember the GPS short circuit: one wrong wire into a rail can make the ESP32's regulator hot in seconds.</p></div>
 
   <figure class="figure">
-    <svg viewBox="0 0 900 690" role="img" aria-label="Wiring diagram: ESP32 3V3 to plus rail, GND to minus rail, INA219 powered from the rails with SDA to D21 and SCL to D22; water sensor minus to the minus rail, plus to D33, S to D34; voltage sensor minus to the minus rail, S to D35, its plus pin empty">
+    <svg viewBox="0 0 900 690" role="img" aria-label="Wiring diagram: ESP32 3V3 to plus rail, GND to minus rail; water sensor minus to the minus rail, plus to D33, S to D34; voltage sensor minus to the minus rail, S to D35, its plus pin empty">
       <rect x="30" y="30" width="220" height="545" rx="10" class="pcb"/>
       <rect x="85" y="44" width="110" height="70" rx="4" fill="#9aa4a0" opacity=".85"/>
       <text x="140" y="76" text-anchor="middle" class="mod-text" style="fill:#1a1a1a">ESP32</text>
@@ -314,72 +326,158 @@ html { scroll-behavior: smooth; }
       <rect x="324" y="40" width="20" height="530" rx="5" class="rail-m"/>
       <text x="302" y="34" text-anchor="middle" class="svg-text" font-weight="600">+</text>
       <text x="334" y="34" text-anchor="middle" class="svg-text" font-weight="600">−</text>
-      <!-- INA219 -->
-      <rect x="420" y="50" width="210" height="210" rx="8" class="mod-teal"/>
-      <text x="560" y="140" text-anchor="middle" class="mod-text" style="font-size:15px;font-weight:600">INA219</text>
-      <text x="560" y="160" text-anchor="middle" class="mod-text">current sensor</text>
-      <rect x="532" y="178" width="56" height="16" rx="2" fill="#1a1a1a"/>
-      <text x="560" y="190" text-anchor="middle" class="mod-text" style="font-size:10px">R100</text>
-      <rect x="600" y="205" width="50" height="40" rx="3" fill="#3fa34d" stroke="#1f5d28"/>
-      <text x="660" y="222" class="svg-muted">screw terminal</text>
-      <text x="660" y="238" class="svg-muted">(battery, stage 10)</text>
       <!-- Water level sensor -->
-      <rect x="420" y="285" width="210" height="135" rx="8" class="mod-red"/>
-      <text x="560" y="305" text-anchor="middle" class="mod-text" style="font-size:14px;font-weight:600">Water sensor</text>
+      <rect x="420" y="70" width="210" height="135" rx="8" class="mod-red"/>
+      <text x="560" y="90" text-anchor="middle" class="mod-text" style="font-size:14px;font-weight:600">Water sensor</text>
       <g id="stripes"></g>
-      <text x="645" y="350" class="svg-muted">The striped end stands</text>
-      <text x="645" y="366" class="svg-muted">in the tank (stage 8)</text>
+      <text x="645" y="135" class="svg-muted">The striped end stands</text>
+      <text x="645" y="151" class="svg-muted">in the tank (stage 8)</text>
       <!-- Voltage sensor -->
-      <rect x="420" y="450" width="210" height="120" rx="8" class="mod-blue"/>
-      <text x="560" y="470" text-anchor="middle" class="mod-text" style="font-size:14px;font-weight:600">Voltage sensor</text>
-      <rect x="575" y="490" width="48" height="56" rx="3" fill="#2f6fd6" stroke="#173d7a"/>
-      <circle cx="599" cy="505" r="8" fill="#c8ccc9" stroke="#6b726e"/>
-      <circle cx="599" cy="531" r="8" fill="#c8ccc9" stroke="#6b726e"/>
-      <text x="645" y="500" class="svg-muted">VCC and GND screws:</text>
-      <text x="645" y="516" class="svg-muted">the battery, stage 10</text>
+      <rect x="420" y="240" width="210" height="120" rx="8" class="mod-blue"/>
+      <text x="560" y="260" text-anchor="middle" class="mod-text" style="font-size:14px;font-weight:600">Voltage sensor</text>
+      <rect x="575" y="280" width="48" height="56" rx="3" fill="#2f6fd6" stroke="#173d7a"/>
+      <circle cx="599" cy="295" r="8" fill="#c8ccc9" stroke="#6b726e"/>
+      <circle cx="599" cy="321" r="8" fill="#c8ccc9" stroke="#6b726e"/>
+      <text x="645" y="290" class="svg-muted">VCC and GND screws:</text>
+      <text x="645" y="306" class="svg-muted">the battery, stage 10</text>
+      <text x="420" y="420" class="svg-label">The ACS712 and its resistors use</text>
+      <text x="420" y="440" class="svg-label">VP, D32, GND and VIN on the left:</text>
+      <text x="420" y="460" class="svg-muted">see the second picture, below</text>
       <g id="modpins"></g>
       <g id="wires"></g>
       <text x="300" y="684" class="svg-muted">The three left-side wires run round the bottom of the ESP32</text>
     </svg>
-    <figcaption>Wire colours match the table below. A wire drawn across a rail or another wire just passes over it; it only connects where it ends in a dot. The INA219's Vin+ and Vin−, the voltage sensor's screws and its + pin stay empty for now.</figcaption>
+    <figcaption>Wire colours match the table below. A wire drawn across a rail or another wire just passes over it; it only connects where it ends in a dot. The voltage sensor's screws and its + pin stay empty for now.</figcaption>
   </figure>
+
+  <h3>The current sensor: ACS712 and 5 resistors</h3>
+  <p>The ACS712 needs <b>5 V</b>, so the breadboard's <b>left-hand</b> rails become a 5 V rail (from the ESP32's <code>VIN</code>) and a ground rail (from the left <code>GND</code>). <b>Never join the left + rail (5 V) to the right + rail (3.3 V).</b></p>
+  <figure class="figure">
+    <svg viewBox="0 0 900 430" role="img" aria-label="ACS712 wiring: VCC to the left plus rail, which is 5 volts from VIN; GND to the left minus rail; OUT through a 10 kilohm resistor to a row joined to D32 and, through another 10 kilohm resistor, to ground; a 20 kilohm resistor from the 5 volt rail to a row joined to VP and, through 10 kilohms, to ground">
+      <rect x="230" y="30" width="460" height="16" rx="5" class="rail-m"/>
+      <text x="236" y="22" class="svg-muted">− rail, left side of the breadboard (ground)</text>
+      <rect x="230" y="380" width="460" height="16" rx="5" class="rail-p"/>
+      <text x="236" y="418" class="svg-muted">+ rail, left side: 5 V from VIN (not the 3.3 V rail!)</text>
+      <!-- ACS712 -->
+      <rect x="30" y="90" width="190" height="200" rx="8" class="mod-red"/>
+      <text x="118" y="108" text-anchor="middle" class="mod-text" style="font-size:14px;font-weight:600">ACS712 5A</text>
+      <rect x="44" y="150" width="34" height="110" rx="3" fill="#2f6fd6" stroke="#173d7a"/>
+      <circle cx="61" cy="178" r="9" fill="#c8ccc9" stroke="#6b726e"/>
+      <circle cx="61" cy="232" r="9" fill="#c8ccc9" stroke="#6b726e"/>
+      <text x="86" y="182" class="mod-text" style="font-size:11px">IP+</text>
+      <text x="86" y="236" class="mod-text" style="font-size:11px">IP−</text>
+      <circle cx="220" cy="120" r="5.5" class="pin"/><text x="208" y="124" text-anchor="end" class="mod-text">GND</text>
+      <circle cx="220" cy="190" r="5.5" class="pin"/><text x="208" y="194" text-anchor="end" class="mod-text">OUT</text>
+      <circle cx="220" cy="260" r="5.5" class="pin"/><text x="208" y="264" text-anchor="end" class="mod-text">VCC</text>
+      <text x="30" y="312" class="svg-muted">IP+ / IP−: the battery's + wire</text>
+      <text x="30" y="328" class="svg-muted">goes through here (stage 10)</text>
+      <!-- ESP32, left side -->
+      <rect x="700" y="20" width="180" height="390" rx="10" class="pcb"/>
+      <text x="800" y="205" text-anchor="middle" class="pcb-text" style="font-size:14px">ESP32</text>
+      <text x="800" y="223" text-anchor="middle" class="pcb-dim">left-side pins</text>
+      <circle cx="714" cy="38" r="5.5" class="pin"/><text x="728" y="42" class="pcb-text" font-weight="600">GND</text>
+      <circle cx="714" cy="120" r="5.5" class="pin"/><text x="728" y="124" class="pcb-text" font-weight="600">VP</text>
+      <circle cx="714" cy="190" r="5.5" class="pin"/><text x="728" y="194" class="pcb-text" font-weight="600">D32</text>
+      <circle cx="714" cy="388" r="5.5" class="pin"/><text x="728" y="392" class="pcb-text" font-weight="600">VIN</text>
+      <text x="728" y="262" class="pcb-dim">GND and VIN are the</text>
+      <text x="728" y="278" class="pcb-dim">bottom two pins on</text>
+      <text x="728" y="294" class="pcb-dim">the left side</text>
+      <path d="M690 38 H714" class="wire-edge"/><path d="M690 38 H714" class="wire-core" style="stroke: var(--w-gnd)"/>
+      <path d="M690 388 H714" class="wire-edge"/><path d="M690 388 H714" class="wire-core" style="stroke: var(--w-5v)"/>
+      <path d="M220 120 H262 V38" class="wire-edge"/><path d="M220 120 H262 V38" class="wire-core" style="stroke: var(--w-gnd)"/>
+      <path d="M220 260 H246 V388" class="wire-edge"/><path d="M220 260 H246 V388" class="wire-core" style="stroke: var(--w-5v)"/>
+      <path d="M220 190 H290" class="wire-edge"/><path d="M220 190 H290" class="wire-core" style="stroke: var(--w-acs)"/>
+      <path d="M290 190 L295.0 197 L305.0 183 L315.0 197 L325.0 183 L335.0 197 L345.0 183 L350 190" class="res"/>
+      <path d="M350 190 H700" class="wire-edge"/><path d="M350 190 H700" class="wire-core" style="stroke: var(--w-acs)"/>
+      <path d="M400 190 V160" class="wire-edge"/><path d="M400 190 V160" class="wire-core" style="stroke: var(--w-acs)"/>
+      <path d="M400 100 L407 105.0 L393 115.0 L407 125.0 L393 135.0 L407 145.0 L393 155.0 L400 160" class="res"/>
+      <path d="M400 100 V38" class="wire-edge"/><path d="M400 100 V38" class="wire-core" style="stroke: var(--w-gnd)"/>
+      <path d="M590 120 H700" class="wire-edge"/><path d="M590 120 H700" class="wire-core" style="stroke: var(--w-vcc)"/>
+      <path d="M590 120 V102" class="wire-edge"/><path d="M590 120 V102" class="wire-core" style="stroke: var(--w-vcc)"/>
+      <path d="M590 58 L596 63.5 L584 74.5 L596 85.5 L584 96.5 L590 102" class="res"/>
+      <path d="M590 58 V38" class="wire-edge"/><path d="M590 58 V38" class="wire-core" style="stroke: var(--w-gnd)"/>
+      <path d="M590 120 V250" class="wire-edge"/><path d="M590 120 V250" class="wire-core" style="stroke: var(--w-vcc)"/>
+      <path d="M590 250 L597 255.0 L583 265.0 L597 275.0 L583 285.0 L597 295.0 L583 305.0 L597 315.0 L583 325.0 L590 330" class="res"/>
+      <path d="M590 330 V388" class="wire-edge"/><path d="M590 330 V388" class="wire-core" style="stroke: var(--w-5v)"/>
+      <circle cx="220" cy="120" r="4.5" class="end" style="fill: var(--w-gnd)"/>
+      <circle cx="262" cy="38" r="4.5" class="end" style="fill: var(--w-gnd)"/>
+      <circle cx="220" cy="260" r="4.5" class="end" style="fill: var(--w-5v)"/>
+      <circle cx="246" cy="388" r="4.5" class="end" style="fill: var(--w-5v)"/>
+      <circle cx="220" cy="190" r="4.5" class="end" style="fill: var(--w-acs)"/>
+      <circle cx="400" cy="190" r="4.5" class="end" style="fill: var(--w-acs)"/>
+      <circle cx="714" cy="190" r="4.5" class="end" style="fill: var(--w-acs)"/>
+      <circle cx="400" cy="38" r="4.5" class="end" style="fill: var(--w-gnd)"/>
+      <circle cx="590" cy="120" r="4.5" class="end" style="fill: var(--w-vcc)"/>
+      <circle cx="714" cy="120" r="4.5" class="end" style="fill: var(--w-vcc)"/>
+      <circle cx="590" cy="38" r="4.5" class="end" style="fill: var(--w-gnd)"/>
+      <circle cx="590" cy="388" r="4.5" class="end" style="fill: var(--w-5v)"/>
+      <circle cx="690" cy="38" r="4.5" class="end" style="fill: var(--w-gnd)"/>
+      <circle cx="714" cy="38" r="4.5" class="end" style="fill: var(--w-gnd)"/>
+      <circle cx="690" cy="388" r="4.5" class="end" style="fill: var(--w-5v)"/>
+      <circle cx="714" cy="388" r="4.5" class="end" style="fill: var(--w-5v)"/>
+      <text x="320" y="174" text-anchor="middle" class="svg-text" font-weight="600">10 kΩ</text>
+      <text x="300" y="214" class="svg-muted">R1</text>
+      <text x="414" y="128" class="svg-text" font-weight="600">10 kΩ</text>
+      <text x="414" y="144" class="svg-muted">R2</text>
+      <text x="408" y="210" class="svg-muted">row A</text>
+      <text x="604" y="80" class="svg-text" font-weight="600">10 kΩ <tspan class="svg-muted">R4</tspan></text>
+      <text x="604" y="138" class="svg-muted">row B</text>
+      <text x="604" y="284" class="svg-text" font-weight="600">20 kΩ <tspan class="svg-muted">R3</tspan></text>
+      <text x="604" y="300" class="svg-muted">(two 10 kΩ)</text>
+    </svg>
+    <figcaption>R1 and R2 halve the ACS712's output (2.5 V at 0 A becomes 1.25 V) so the ESP32 reads it well. R3 and R4 give VP a third of the 5 V rail, so the ESP32 knows the supply, which moves the ACS712's zero. The D32 wire just passes over R3's wire.</figcaption>
+  </figure>
+
+  <div class="table-box"><table>
+    <thead><tr><th>#</th><th>From</th><th>To</th><th>Colour</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td class="num">8</td><td>ESP32 <b>VIN</b> (left side)</td><td><b>left + rail</b></td><td><span class="wire" style="--c: var(--w-5v)">pink</span></td><td>Makes the left + rail 5 V (USB, or the buck converter later)</td></tr>
+      <tr><td class="num">9</td><td>ESP32 <b>GND</b> (left side)</td><td><b>left − rail</b></td><td><span class="wire" style="--c: var(--w-gnd)">black</span></td><td>Ground on the left side too</td></tr>
+      <tr><td class="num">10</td><td>ACS712 <b>VCC</b></td><td><b>left + rail</b> (5 V)</td><td><span class="wire" style="--c: var(--w-5v)">pink</span></td><td>The ACS712 needs 5 V</td></tr>
+      <tr><td class="num">11</td><td>ACS712 <b>GND</b></td><td><b>left − rail</b></td><td><span class="wire" style="--c: var(--w-gnd)">black</span></td><td>ACS712 ground</td></tr>
+      <tr><td class="num">12</td><td>ACS712 <b>OUT</b></td><td>one leg of <b>R1</b> (10 kΩ)</td><td><span class="wire" style="--c: var(--w-acs)">yellow</span></td><td>R1's other leg goes in a free row: <b>row A</b></td></tr>
+      <tr><td class="num">13</td><td><b>R2</b> (10 kΩ)</td><td>row A → <b>left − rail</b></td><td>resistor legs</td><td>R1 and R2 halve OUT</td></tr>
+      <tr><td class="num">14</td><td><b>Row A</b></td><td>ESP32 <b>D32</b></td><td><span class="wire" style="--c: var(--w-acs)">yellow</span></td><td>The current reading</td></tr>
+      <tr><td class="num">15</td><td><b>R3</b> (two 10 kΩ, end to end)</td><td><b>left + rail</b> → a free row: <b>row B</b></td><td>resistor legs</td><td>The two together make 20 kΩ</td></tr>
+      <tr><td class="num">16</td><td><b>R4</b> (10 kΩ)</td><td>row B → <b>left − rail</b></td><td>resistor legs</td><td>R3 and R4 give a third of 5 V</td></tr>
+      <tr><td class="num">17</td><td><b>Row B</b></td><td>ESP32 <b>VP</b></td><td><span class="wire" style="--c: var(--w-vcc)">cyan</span></td><td>The 5 V supply reading</td></tr>
+    </tbody>
+  </table></div>
+  <p class="figcap">"Row A" and "row B" are any free numbered rows on the breadboard: in each, three things meet. Resistors work either way round.</p>
 
   <h3>Where to place each board</h3>
   <ol class="steps">
-    <li><input type="checkbox" id="h-place-esp"><div><b>ESP32 across the middle gap, at one end of the breadboard,</b> with the <code>3V3</code> / <code>D22</code> side facing the + and − rails, as on the main unit. Press down on both ends, not on the metal can. The left side's holes (D33, D34, D35) are on the other half of the breadboard: the left-side wires go into those.</div></li>
-    <li><input type="checkbox" id="h-place-ina"><div><b>INA219 further along,</b> each of its 6 pins in a different numbered row.</div></li>
+    <li><input type="checkbox" id="h-place-esp"><div><b>ESP32 across the middle gap, at one end of the breadboard.</b> Press down on both ends, not on the metal can. Its right side (<code>3V3</code>) uses the right-hand rails; its left side (<code>VIN</code>) uses the left-hand rails.</div></li>
+    <li><input type="checkbox" id="h-place-acs"><div><b>ACS712 and the 5 resistors on the left half,</b> near the left rails, each ACS712 pin in a different numbered row, the screw terminal facing out.</div></li>
     <li><input type="checkbox" id="h-place-vs"><div><b>Voltage sensor in the breadboard too,</b> each of its 3 pins in a different numbered row, with its screw terminal facing out so you can reach the screws later.</div></li>
     <li><input type="checkbox" id="h-place-water"><div><b>Water sensor on long female-to-male jumpers,</b> not in the breadboard. It has to stand in the tank later, so give it wires long enough to reach: slide the female ends onto its 3 pins.</div></li>
   </ol>
 
-  <h3>The 11 wires</h3>
-  <p>"+ rail" and "− rail" mean any hole along those long strips on the same side as the ESP32's 3V3 pin. To connect to a pin, use a hole in the <b>same numbered row and same side</b> as that pin. Every sensor's ground goes to this one − rail, so they all share the ESP32's ground.</p>
+  <h3>The water and voltage sensors: wires 1 to 7</h3>
+  <p>Here "+ rail" and "− rail" mean the long strips on the same side as the ESP32's 3V3 pin (3.3 V). To connect to a pin, use a hole in the <b>same numbered row and same side</b> as that pin. Every sensor's ground goes to this one − rail, so they all share the ESP32's ground.</p>
   <div class="table-box"><table>
     <thead><tr><th>#</th><th>From</th><th>To</th><th>Colour</th><th>Why</th></tr></thead>
     <tbody>
       <tr><td class="num">1</td><td>ESP32 <b>3V3</b></td><td><b>+ rail</b></td><td><span class="wire" style="--c: var(--w-3v3)">red</span></td><td>Puts 3.3 V on the + rail</td></tr>
       <tr><td class="num">2</td><td>ESP32 <b>GND</b> (right side)</td><td><b>− rail</b></td><td><span class="wire" style="--c: var(--w-gnd)">black</span></td><td>Puts ground on the − rail</td></tr>
-      <tr><td class="num">3</td><td>INA219 <b>VCC</b></td><td><b>+ rail</b></td><td><span class="wire" style="--c: var(--w-3v3)">red</span></td><td>Powers the INA219</td></tr>
-      <tr><td class="num">4</td><td>INA219 <b>GND</b></td><td><b>− rail</b></td><td><span class="wire" style="--c: var(--w-gnd)">black</span></td><td>INA219 ground</td></tr>
-      <tr><td class="num">5</td><td>INA219 <b>SDA</b></td><td>ESP32 <b>D21</b></td><td><span class="wire" style="--c: var(--w-sda)">blue</span></td><td>INA219 data</td></tr>
-      <tr><td class="num">6</td><td>INA219 <b>SCL</b></td><td>ESP32 <b>D22</b></td><td><span class="wire" style="--c: var(--w-scl)">white</span></td><td>INA219 clock</td></tr>
-      <tr><td class="num">7</td><td>Water sensor <b>−</b></td><td><b>− rail</b></td><td><span class="wire" style="--c: var(--w-gnd)">black</span></td><td>Water sensor ground</td></tr>
-      <tr><td class="num">8</td><td>Water sensor <b>+</b></td><td>ESP32 <b>D33</b> (left side)</td><td><span class="wire" style="--c: var(--w-wpow)">orange</span></td><td>Power, switched on by the ESP32 only for each reading, so the stripes don't corrode. <b>Not</b> to the + rail</td></tr>
-      <tr><td class="num">9</td><td>Water sensor <b>S</b></td><td>ESP32 <b>D34</b> (left side)</td><td><span class="wire" style="--c: var(--w-wsig)">purple</span></td><td>The fuel level reading (analog input 1)</td></tr>
-      <tr><td class="num">10</td><td>Voltage sensor <b>−</b></td><td><b>− rail</b></td><td><span class="wire" style="--c: var(--w-gnd)">black</span></td><td>Voltage sensor ground</td></tr>
-      <tr><td class="num">11</td><td>Voltage sensor <b>S</b></td><td>ESP32 <b>D35</b> (left side)</td><td><span class="wire" style="--c: var(--w-vsig)">green</span></td><td>The battery voltage reading (analog input 2). The sensor's <b>+</b> pin stays empty</td></tr>
+      <tr><td class="num">3</td><td>Water sensor <b>−</b></td><td><b>− rail</b></td><td><span class="wire" style="--c: var(--w-gnd)">black</span></td><td>Water sensor ground</td></tr>
+      <tr><td class="num">4</td><td>Water sensor <b>+</b></td><td>ESP32 <b>D33</b> (left side)</td><td><span class="wire" style="--c: var(--w-wpow)">orange</span></td><td>Power, switched on by the ESP32 only for each reading, so the stripes don't corrode. <b>Not</b> to the + rail</td></tr>
+      <tr><td class="num">5</td><td>Water sensor <b>S</b></td><td>ESP32 <b>D34</b> (left side)</td><td><span class="wire" style="--c: var(--w-wsig)">purple</span></td><td>The fuel level reading (analog input 1)</td></tr>
+      <tr><td class="num">6</td><td>Voltage sensor <b>−</b></td><td><b>− rail</b></td><td><span class="wire" style="--c: var(--w-gnd)">black</span></td><td>Voltage sensor ground</td></tr>
+      <tr><td class="num">7</td><td>Voltage sensor <b>S</b></td><td>ESP32 <b>D35</b> (left side)</td><td><span class="wire" style="--c: var(--w-vsig)">green</span></td><td>The battery voltage reading (analog input 2). The sensor's <b>+</b> pin stays empty</td></tr>
     </tbody>
   </table></div>
   <p class="figcap">If your wires come in other colours, keep red for power and black for ground.</p>
 
   <h3>Check before power</h3>
   <ol class="steps">
-    <li><input type="checkbox" id="h-check-short"><div><b>No wire joins the + rail to the − rail,</b> and nothing goes into the same row as both 3V3 and GND.</div></li>
+    <li><input type="checkbox" id="h-check-short"><div><b>No wire joins a + rail to a − rail,</b> and nothing goes into the same row as both 3V3 and GND, or VIN and GND.</div></li>
+    <li><input type="checkbox" id="h-check-rails"><div><b>The left + rail (5 V) and the right + rail (3.3 V) are not joined.</b> The ACS712's VCC is on the left (5 V) one; the water and voltage sensors use the right one.</div></li>
     <li><input type="checkbox" id="h-check-swap"><div><b>+ and − aren't swapped</b> on any sensor. Read the printed labels again: this caused the GPS short circuit last time.</div></li>
-    <li><input type="checkbox" id="h-check-i2c"><div><b>SDA goes to D21 and SCL to D22</b> (right side), and <b>water + to D33, water S to D34, voltage S to D35</b> (left side).</div></li>
+    <li><input type="checkbox" id="h-check-i2c"><div><b>Water + to D33, water S to D34, voltage S to D35, row A to D32, row B to VP</b> (all on the left side).</div></li>
     <li><input type="checkbox" id="h-check-vplus"><div><b>Nothing is on the voltage sensor's + pin or its two screws.</b></div></li>
     <li><input type="checkbox" id="h-check-firm"><div><b>Tug each wire gently.</b> None comes out.</div></li>
-    <li><input type="checkbox" id="h-check-nobatt"><div><b>Nothing is in the INA219's Vin+, Vin− or screw terminal,</b> and no battery is anywhere near. Power comes from USB only.</div></li>
+    <li><input type="checkbox" id="h-check-nobatt"><div><b>Nothing is in the ACS712's IP+ / IP− screws,</b> and no battery is anywhere near. Power comes from USB only.</div></li>
   </ol>
 </section>
 
@@ -419,19 +517,19 @@ html { scroll-behavior: smooth; }
   <p>With the hotspot on and the water sensor dry, a good start looks like this:</p>
 <pre><code>Narrow Road Navigation: health unit
 [Tank] levels: 0% -, 25% -, 50% -, 75% -, 100% - | not calibrated: type point 0 ... point 100
-[Battery] 3 cells in series, 3000 mAh, voltage trim 1.000
-[Battery] INA219 ready
+[Battery] 3 cells in series, 3000 mAh when new, voltage trim 1.000
+[Current] ACS712 zero 0.5000 of its supply, sensitivity trim 1.000
 Type help for the tank and battery commands
 [Wi-Fi] Connected, address 10.40.78.70; sending to the screen on port 4210
-[Status] fuel: 4 mV | battery: no battery (0.00 V) | INA219 0.00 V | Wi-Fi: connected</code></pre>
+[Status] fuel: 142 mV | battery: no battery (0.71 V) | current: 0 mA, 0.00 W | 5V rail 4.72 V | Wi-Fi: connected</code></pre>
   <p>A <b>[Status]</b> line comes every 5 seconds. Here's what each part means:</p>
   <div class="table-box"><table>
     <thead><tr><th>You see</th><th>Meaning</th><th>If it's wrong</th></tr></thead>
     <tbody>
-      <tr><td class="mono">INA219 ready</td><td>Wires 3–6 are right</td><td><span class="mono">INA219 not found</span>: check VCC, GND, and that SDA is on D21 and SCL on D22 (not swapped)</td></tr>
-      <tr><td class="mono">fuel: 4 mV</td><td>Dry, the water sensor reads close to 0. Touch the stripes with a wet finger: the number jumps up (to several hundred mV or more), then falls when you take it away</td><td>Stays near 0 even when wet: check wires 7–9; is + on D33 and S on D34? Jumps about at random while dry: S is loose</td></tr>
-      <tr><td class="mono">no battery (0.00 V)</td><td>Correct for now: the voltage sensor's screws are empty</td><td>A few volts that wander with nothing on the screws: wire 10 or 11 is loose, or S isn't on D35</td></tr>
-      <tr><td class="mono">INA219 0.00 V</td><td>The INA219 answers; 0 V because no battery is connected</td><td><span class="mono">INA219 missing</span>: see the first row. Fuel and the battery voltage still work without it</td></tr>
+      <tr><td class="mono">fuel: 142 mV</td><td>Dry, the water sensor reads "zero": the ESP32 can't read below about 0.14 V. Touch the stripes with a wet finger: the number jumps up (to several hundred mV or more), then falls when you take it away</td><td>Stays near 0 even when wet: check wires 3–5; is + on D33 and S on D34? Jumps about at random while dry: S is loose</td></tr>
+      <tr><td class="mono">no battery (0.71 V)</td><td>Correct for now: the voltage sensor's screws are empty. 0.71 V is the same 0.14 V "zero" × 5; anything under 1 V counts as no battery</td><td>A few volts that wander with nothing on the screws: wire 6 or 7 is loose, or S isn't on D35</td></tr>
+      <tr><td class="mono">current: 0 mA</td><td>The ACS712 answers, and nothing flows through it. A few mA either way is normal before stage 10's <code>zero</code></td><td><span class="mono">ACS712 missing</span>: check wires 10–14: VCC on the <b>5 V</b> rail, GND, R1, R2 and row A to D32</td></tr>
+      <tr><td class="mono">5V rail 4.72 V</td><td>The ESP32 measures the ACS712's supply. About 4.6–4.8 V on USB, 5.0 V on the buck converter</td><td><span class="mono">(not measured)</span>: check R3 (two 10 kΩ), R4 and row B to VP. It still works, but the zero moves when you change from USB to the battery</td></tr>
       <tr><td class="mono">Wi-Fi: connected</td><td>It's on the hotspot and sending</td><td><span class="mono">not connected</span>: hotspot on? Name and password in <code>secrets.h</code> exact? Did you Upload again after saving it?</td></tr>
     </tbody>
   </table></div>
@@ -488,7 +586,7 @@ Type help for the tank and battery commands
       <p>If it says <span class="mono">Each level must read higher than the one below</span>, the sensor moved or the water wasn't settled. Save that level again.</p></div></li>
     <li><input type="checkbox" id="h-tank-litres"><div><b>Optional: tell it how much the tank holds when full,</b> to see litres as well. For a glass that holds a quarter litre up to the top of the stripes, type <code>litres 0.25</code>.</div></li>
     <li><input type="checkbox" id="h-tank-test"><div><b>Test it.</b> Type <code>watch</code>, then pour out water until the stripes are half covered. The fuel % drops to about 50. Press Enter to stop watching.
-<pre><code>[Watch] fuel: 1630 mV, 49% | battery: no battery (0.00 V) | INA219 0.00 V</code></pre></div></li>
+<pre><code>[Watch] fuel: 1630 mV, 49% | battery: no battery (0.71 V) | current: 0 mA, 0.00 W | 5V rail 4.72 V</code></pre></div></li>
     <li><input type="checkbox" id="h-tank-dry"><div><b>After testing, take the sensor out and let it dry.</b> It only gets power for 10 ms twice a second, which slows corrosion, but standing in water for days still dulls the stripes.</div></li>
   </ol>
   <div class="callout"><strong>Why it doesn't jump around</strong>
@@ -532,17 +630,17 @@ Battery: not connected</code></pre>
 
   <h3>The battery wiring</h3>
   <figure class="figure">
-    <svg viewBox="0 0 860 340" role="img" aria-label="Battery plus to INA219 Vin plus and to the voltage sensor's VCC screw; Vin minus to buck converter IN plus; battery minus to the voltage sensor's GND screw, buck IN minus and the ESP32 ground rail; buck OUT plus to ESP32 VIN and OUT minus to GND">
+    <svg viewBox="0 0 860 340" role="img" aria-label="Battery plus to the ACS712's IP plus screw and to the voltage sensor's VCC screw; IP minus to buck converter IN plus; battery minus to the voltage sensor's GND screw, buck IN minus and the ESP32 ground rail; buck OUT plus to ESP32 VIN and OUT minus to GND">
       <rect x="20" y="70" width="140" height="110" rx="8" class="box"/>
       <text x="90" y="112" text-anchor="middle" class="svg-label">Battery</text>
       <text x="90" y="132" text-anchor="middle" class="svg-muted">3 cells in series,</text>
       <text x="90" y="148" text-anchor="middle" class="svg-muted">in a holder</text>
       <text x="168" y="92" class="svg-text">+</text>
       <text x="98" y="198" class="svg-text">−</text>
-      <rect x="240" y="40" width="150" height="80" rx="8" class="mod-teal"/>
-      <text x="315" y="76" text-anchor="middle" class="mod-text" style="font-size:14px;font-weight:600">INA219</text>
-      <text x="252" y="104" class="mod-text">Vin+</text>
-      <text x="378" y="104" class="mod-text" text-anchor="end">Vin−</text>
+      <rect x="240" y="40" width="150" height="80" rx="8" class="mod-red"/>
+      <text x="315" y="76" text-anchor="middle" class="mod-text" style="font-size:14px;font-weight:600">ACS712</text>
+      <text x="252" y="104" class="mod-text">IP+</text>
+      <text x="378" y="104" class="mod-text" text-anchor="end">IP−</text>
       <rect x="240" y="160" width="150" height="90" rx="8" class="mod-blue"/>
       <text x="315" y="196" text-anchor="middle" class="mod-text" style="font-size:13px;font-weight:600">Voltage sensor</text>
       <text x="252" y="182" class="mod-text" style="font-size:11px">VCC</text>
@@ -559,11 +657,11 @@ Battery: not connected</code></pre>
       <text x="770" y="118" text-anchor="middle" class="pcb-text" style="font-size:14px">ESP32</text>
       <text x="708" y="92" class="pcb-text">VIN</text>
       <text x="708" y="172" class="pcb-text">GND</text>
-      <!-- battery + to INA219 Vin+, and to the voltage sensor's VCC screw -->
+      <!-- battery + to ACS712 IP+, and to the voltage sensor's VCC screw -->
       <path d="M160 88 H200 V100 H240" class="wire-edge"/><path d="M160 88 H200 V100 H240" class="wire-core" style="stroke: var(--w-bat)"/>
       <path d="M200 100 V178 H240" class="wire-edge"/><path d="M200 100 V178 H240" class="wire-core" style="stroke: var(--w-bat)"/>
       <circle cx="200" cy="100" r="5" class="end" style="fill: var(--w-bat)"/>
-      <!-- Vin- to buck IN+ -->
+      <!-- IP- to buck IN+ -->
       <path d="M390 100 H430 V88 H470" class="wire-edge"/><path d="M390 100 H430 V88 H470" class="wire-core" style="stroke: var(--w-bat)"/>
       <!-- battery - : one ground line -->
       <path d="M90 180 V295 H770 V180" class="wire-edge"/><path d="M90 180 V295 H770 V180" class="wire-core" style="stroke: var(--w-gnd)"/>
@@ -574,35 +672,84 @@ Battery: not connected</code></pre>
       <!-- buck out to ESP32 -->
       <path d="M620 88 H700" class="wire-edge"/><path d="M620 88 H700" class="wire-core" style="stroke: var(--w-3v3)"/>
       <path d="M620 168 H700" class="wire-edge"/><path d="M620 168 H700" class="wire-core" style="stroke: var(--w-gnd)"/>
-      <text x="470" y="325" text-anchor="middle" class="svg-muted">one shared ground: battery −, the voltage sensor's GND screw, buck IN−, ESP32 GND (the − rail), and the INA219's GND</text>
+      <text x="470" y="325" text-anchor="middle" class="svg-muted">one shared ground: battery −, the voltage sensor's GND screw, buck IN−, ESP32 GND (the − rails)</text>
     </svg>
-    <figcaption>The INA219 sits in the battery's + wire, so all the current passes through its R100 resistor and gets measured. The voltage sensor just sits across the battery, + to VCC and − to GND, like a multimeter.</figcaption>
+    <figcaption>The ACS712 sits in the battery's + wire, so all the current passes through it and gets measured, including the ESP32's own once it runs from the battery. The voltage sensor just sits across the battery, + to VCC and − to GND, like a multimeter.</figcaption>
   </figure>
 
   <ol class="steps">
     <li><input type="checkbox" id="h-bat-set"><div><b>Set the buck converter to 5.0 V before it touches the ESP32.</b>
       <p>Connect only the battery to the buck's IN+ and IN−. Set the multimeter to <b>DC volts (20 V range)</b>, red probe on OUT+, black on OUT−. Turn the small brass screw on the blue box slowly until it reads <b>5.0</b> (4.9 to 5.1 is fine). Many need 10 or more turns. Then disconnect the battery.</p></div></li>
+    <li><input type="checkbox" id="h-bat-zero"><div><b>Set the ACS712's zero, before any current flows through it.</b>
+      <p>With the ESP32 on USB and nothing in IP+ / IP−, type:</p>
+<pre><code>zero
+[Current] Saved: 0 A is 0.5012 of the supply (4.72 V on the 5V rail)</code></pre>
+      <p>The ACS712's "zero amps" output is a little different on every board; this takes it out. Because it's saved as a share of the 5 V supply, it stays right on the battery's 5.0 V later.</p></div></li>
     <li><input type="checkbox" id="h-bat-wire"><div><b>Wire it as in the picture,</b> with the battery out of its holder.
-      <p>Battery + → INA219 <b>Vin+</b> (screw terminal) <b>and</b> the voltage sensor's <b>VCC</b> screw. INA219 <b>Vin−</b> → buck <b>IN+</b>. Battery − → the voltage sensor's <b>GND</b> screw, buck <b>IN−</b> <b>and</b> the breadboard's − rail. Leave the buck's OUT wires unconnected for now.</p>
+      <p>Battery + → ACS712 <b>IP+</b> (screw) <b>and</b> the voltage sensor's <b>VCC</b> screw. ACS712 <b>IP−</b> → buck <b>IN+</b>. Battery − → the voltage sensor's <b>GND</b> screw, buck <b>IN−</b> <b>and</b> the breadboard's − rail. Leave the buck's OUT wires unconnected for now.</p>
       <p>Check the screws: battery + must go to <b>VCC</b>, not GND. Backwards, the sensor puts a negative voltage on the ESP32's pin, which can damage it.</p></div></li>
     <li><input type="checkbox" id="h-bat-measure"><div><b>Plug the ESP32 into USB, then put the cells in the holder.</b>
       <p>The Monitor now shows the battery. It's already set for 3 cells and 3000 mAh (type <code>cells 3</code> and <code>mah 3000</code> if you changed them):</p>
-<pre><code>[Status] fuel: 1630 mV, 49% | battery: 11.79 V (3.93 V/cell), 72%, 12 mA, 0.14 W | INA219 11.86 V | Wi-Fi: connected</code></pre></div></li>
+<pre><code>[Status] fuel: 1630 mV, 49% | battery: 11.79 V (3.93 V/cell), SOC 72%, SOH ~100% | current: 0 mA, 0.00 W | 5V rail 4.72 V | Wi-Fi: connected</code></pre>
+      <p>Current shows 0 mA because nothing is drawing from the battery yet: the buck converter's output isn't connected.</p></div></li>
     <li><input type="checkbox" id="h-bat-vcal"><div><b>Correct the voltage sensor with the multimeter.</b>
       <p>Measure across the battery with the multimeter (DC volts, 20 V range), and type what it shows, such as:</p>
 <pre><code>vcal 11.86
 [Battery] Saved: the voltage sensor now reads 11.86 V</code></pre>
-      <p>The ESP32's analog pins are a few percent off from chip to chip; this takes that out. No multimeter to hand? <code>vcal ina</code> copies the INA219's voltage, which is accurate. Do it again if you change the ESP32 or the voltage sensor.</p></div></li>
-    <li><input type="checkbox" id="h-bat-run"><div><b>To run on the battery alone,</b> unplug the USB first, then connect buck <b>OUT+ → ESP32 VIN</b> and <b>OUT− → ESP32 GND</b>.
-      <p><b>Never connect the buck's output while the USB is plugged in.</b> To use the Monitor again, disconnect OUT+ first, then plug in USB.</p></div></li>
+      <p>The ESP32's analog pins are a few percent off from chip to chip; this takes that out. Do it again if you change the ESP32 or the voltage sensor.</p></div></li>
+    <li><input type="checkbox" id="h-bat-run"><div><b>To run on the battery alone,</b> unplug the USB first, then connect buck <b>OUT+ → the left + rail (VIN, 5 V)</b> and <b>OUT− → the left − rail</b>.
+      <p><b>Never connect the buck's output while the USB is plugged in.</b> To use the Monitor again, disconnect OUT+ first, then plug in USB. Now the current shows what the ESP32 itself draws: about 80–150 mA from the battery.</p></div></li>
+    <li><input type="checkbox" id="h-bat-ical"><div><b>Optional: check the current with the multimeter.</b>
+      <p>Set the multimeter to <b>DC amps (10 A socket)</b> and put it <b>in series</b>: battery + → multimeter → ACS712 IP+. With a load running (for example the buck powering the ESP32 and something more), type what it shows:</p>
+<pre><code>ical 0.32
+[Current] Saved: the ACS712 now reads 320 mA</code></pre>
+      <p>If discharging shows as a <b>negative</b> current, the battery wires go through the ACS712 backwards: swap IP+ and IP−, or type <code>iflip</code>.</p></div></li>
   </ol>
   <div class="callout"><strong>How it works out the charge</strong>
-    <p>The voltage comes from the voltage sensor, the current from the INA219. It starts from the voltage per cell: an 18650 is 4.2 V full and 3.0 V empty. Then it counts the current flowing out, the way phones do, and slowly corrects itself from the voltage while the load is light. <b>Time left</b> = charge left ÷ current. Without the INA219 it still shows the volts and the charge %, from the voltage alone, but no time left. Below 20%, the screen marks the battery LOW.</p></div>
+    <p>The voltage comes from the voltage sensor, the current from the ACS712. The battery % (SOC) starts from the voltage per cell: an 18650 is 4.2 V full and 3.0 V empty. Then it counts the current going out and in, the way phones do, and corrects itself from the voltage whenever the battery rests. <b>Time left</b> = charge left ÷ current. Below 20%, the screen marks the battery LOW. The next stage explains SOC and SOH.</p></div>
 </section>
 
 <!-- 11 -->
+<section class="stage" id="health">
+  <div class="stage-head"><span class="stage-no">11</span><h2>Battery health: SOC and SOH</h2><span class="time">reading: 5 minutes</span></div>
+  <p>The car screen's <b>BATTERY</b> gauge shows two things about the battery:</p>
+  <div class="grid2">
+    <div class="card"><h4>SOC: the battery % <span class="tag">big number</span></h4><p>How full it is <b>now</b>, 0 to 100 %, like a phone. The ring fills with it: green, amber below 40 %, red and LOW below 20 %.</p></div>
+    <div class="card"><h4>SOH: how healthy it is <span class="tag">small line under</span></h4><p>How much it holds when full <b>today</b>, against when it was new. <code>SOH 96%</code>: these cells now hold 96 % of their 3000 mAh, so 2880 mAh. Below 80 % it turns amber: time for new cells.</p></div>
+  </div>
+
+  <h3>How it learns SOH</h3>
+  <p>A new battery starts at <code>SOH ~100%</code>: the <b>~</b> means "assumed, not measured yet". It replaces that with a real figure in one of two ways:</p>
+  <ol class="steps">
+    <li><input type="checkbox" id="h-soh-auto"><div><b>On its own, while you use it.</b>
+      <p>When the battery <b>rests</b>, its voltage shows its true charge. Resting means a light load for 2 minutes: under a 20th of its capacity, so 150 mA for 3000 mAh. The ESP32 alone draws less, so this happens all the time in normal use. Whenever its charge has fallen (or risen) by at least <b>25 %</b> since the last resting point, the ESP32 compares the charge it counted in between with the change the voltage shows. For example, 1350 mAh used for a 50 % drop means the full battery holds 2700 mAh: SOH 90 %. Each new pair of rests refines it.</p></div></li>
+    <li><input type="checkbox" id="h-soh-test"><div><b>Exactly, with a capacity test.</b>
+      <p>Charge the cells full with the Li-ion charger, put them back, wait 5 minutes, then type <code>captest</code>. Keep a load running and don't charge. The load must draw through the ACS712 (between IP− and battery −). With about <b>1 A</b>, for example a 12 V LED strip or bulb, it takes about 3 hours. With only the ESP32 (about 0.1 A) it takes more than a day. When a cell reaches <b>3.0 V</b> it stops by itself:</p>
+<pre><code>[Health] Capacity test done: the battery holds 2780 mAh, SOH 93%</code></pre>
+      <p>Type <code>soh</code> any time to see the progress. <code>captest stop</code> cancels it.</p></div></li>
+  </ol>
+  <p>It also learns the battery's <b>internal resistance</b> from how much the voltage dips when the current jumps by 0.4 A or more, such as switching that load on. Worn cells have more. It uses this to judge the charge correctly while a load is running. What it learns is saved, so it survives unplugging.</p>
+
+  <h3>Commands for the battery</h3>
+  <div class="table-box"><table>
+    <thead><tr><th>Type</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">soh</td><td>Shows SOC, SOH, the capacity, and the internal resistance</td></tr>
+      <tr><td class="mono">captest</td><td>With a full battery: measures its capacity by running it down</td></tr>
+      <tr><td class="mono">sohreset</td><td>Forgets what it learnt. Use it after putting in <b>new cells</b></td></tr>
+      <tr><td class="mono">mah 3000</td><td>Each cell's capacity when new (what SOH compares against). Changing it also forgets what it learnt</td></tr>
+      <tr><td class="mono">zero</td><td>No current flowing: remember the ACS712's zero</td></tr>
+      <tr><td class="mono">ical 0.32</td><td>A multimeter in series shows 0.32 A: correct the ACS712</td></tr>
+      <tr><td class="mono">iflip</td><td>Discharging shows negative: swap the direction</td></tr>
+    </tbody>
+  </table></div>
+  <div class="callout"><strong>How accurate is it?</strong>
+    <p>The ACS712 is made for amps, so small currents are rough: about ±20–30 mA. With the ESP32 drawing 80–150 mA, the SOC stays within a few percent, and each rest corrects it. SOH from a capacity test is good to a few percent; the automatic one gets closer the more often the battery rests at quite different charges.</p></div>
+</section>
+
+<!-- 12 -->
 <section class="stage" id="everyday">
-  <div class="stage-head"><span class="stage-no">11</span><h2>Every time after the first setup</h2></div>
+  <div class="stage-head"><span class="stage-no">12</span><h2>Every time after the first setup</h2></div>
   <ol class="steps">
     <li><input type="checkbox" id="h-day-hotspot"><div><b>Turn on the phone's hotspot.</b></div></li>
     <li><input type="checkbox" id="h-day-power"><div><b>Give the health unit power</b> (USB, or the battery through the buck converter). It starts by itself, remembers the tank and battery settings, and joins the hotspot within a few seconds.</div></li>
@@ -611,14 +758,18 @@ Battery: not connected</code></pre>
   <p>Upload again only if you change a file (<code>secrets.h</code>, <code>config.h</code> or the code).</p>
 </section>
 
-<!-- 12 -->
+<!-- 13 -->
 <section class="stage" id="trouble">
-  <div class="stage-head"><span class="stage-no">12</span><h2>When something's wrong</h2></div>
+  <div class="stage-head"><span class="stage-no">13</span><h2>When something's wrong</h2></div>
   <div class="table-box"><table>
     <thead><tr><th>What happens</th><th>Most likely cause</th><th>Fix</th></tr></thead>
     <tbody>
       <tr><td>The ESP32's red light goes off, or something gets warm, when a wire goes in</td><td>A short: + touching −</td><td><b>Unplug at once.</b> Check VCC and GND on each sensor by their printed labels, and which rail each wire is in</td></tr>
-      <tr><td><span class="mono">INA219 not found</span></td><td>SDA/SCL swapped or loose, or no power to it</td><td>SDA → D21, SCL → D22; push the wires in firmly</td></tr>
+      <tr><td><span class="mono">current: ACS712 missing</span></td><td>No 5 V to it, or R1 / R2 / row A not connected</td><td>ACS712 VCC → <b>left + rail</b>, VIN → left + rail, GND → left − rail, OUT → R1 → row A → D32, R2 row A → left − rail</td></tr>
+      <tr><td>Current isn't 0 with nothing connected to IP+ / IP−</td><td>The zero isn't set yet</td><td>Type <code>zero</code> with no current flowing</td></tr>
+      <tr><td><span class="mono">5V rail ... (not measured)</span></td><td>R3, R4 or row B not connected</td><td>Two 10 kΩ from the left + rail to row B, one 10 kΩ from row B to the left − rail, row B → VP</td></tr>
+      <tr><td>Current jumps about by a few tens of mA</td><td>The ACS712's own noise: it's made for amps</td><td>Normal. Readings under 20 mA count as 0</td></tr>
+      <tr><td>SOH stays at <span class="mono">~100%</span></td><td>Not measured yet</td><td>Let it rest at two quite different charges, or run <code>captest</code> from full</td></tr>
       <tr><td>Fuel stays near 0 mV even in water</td><td>The sensor gets no power, or S isn't connected</td><td>Water + → <b>D33</b>, S → <b>D34</b>, − → − rail. + must not go to the + rail</td></tr>
       <tr><td>Fuel % jumps about</td><td>Ripples, or the sensor tilts or moves</td><td>Fix the sensor firmly upright; wait for the water to settle</td></tr>
       <tr><td>Fuel says 0% or 100% all the time, or <span class="mono">not calibrated</span></td><td>Levels saved in the wrong order, or the sensor moved since</td><td>Type <code>reset</code>, then save the 5 levels again (<code>point 0</code> … <code>point 100</code>)</td></tr>
@@ -626,7 +777,7 @@ Battery: not connected</code></pre>
       <tr><td>Battery volts differ from the multimeter</td><td>The ESP32's analog pin is a little off</td><td>Type <code>vcal</code> and the multimeter's reading, such as <code>vcal 11.86</code></td></tr>
       <tr><td>Battery says <span class="mono">no battery</span> with one connected</td><td>The voltage sensor's screws are empty or loose, or S isn't on D35</td><td>Battery + → VCC screw, − → GND screw, S → D35, − pin → − rail</td></tr>
       <tr><td>Battery % seems wrong</td><td>Wrong <code>cells</code> setting</td><td>Divide the volts by the cells: each cell should read 3.0 to 4.2 V. If not, set <code>cells</code> correctly</td></tr>
-      <tr><td>Battery current reads negative</td><td>Vin+ and Vin− swapped</td><td>Battery + must go to <b>Vin+</b></td></tr>
+      <tr><td>Battery current reads negative while discharging</td><td>IP+ and IP− swapped</td><td>Battery + must go to <b>IP+</b>, or type <code>iflip</code></td></tr>
       <tr><td><span class="mono">Wi-Fi: not connected</span></td><td>Hotspot off, or a typo in <code>secrets.h</code></td><td>Check both, save, Upload again</td></tr>
       <tr><td><span class="mono">could not open port</span> when uploading</td><td>A Monitor is still open</td><td>Close it (<kbd>Ctrl</kbd> + <kbd>C</kbd> or the bin icon), Upload again</td></tr>
     </tbody>
@@ -634,9 +785,9 @@ Battery: not connected</code></pre>
   <p>If none of these fits, paste what the Monitor prints to Claude, with any password replaced by <code>****</code>, or send a photo of the wiring from above.</p>
 </section>
 
-<!-- 13 -->
+<!-- 14 -->
 <section class="stage" id="safety">
-  <div class="stage-head"><span class="stage-no">13</span><h2>Safety</h2></div>
+  <div class="stage-head"><span class="stage-no">14</span><h2>Safety</h2></div>
   <div class="callout warn"><strong>Never put the water level sensor in a real fuel tank</strong>
     <p>Its stripes carry current in the open and aren't sealed or spark-proof, and petrol vapour is explosive. Petrol doesn't conduct electricity either, so it wouldn't even read. This project uses a demo tank of water.</p></div>
   <ul>
@@ -644,7 +795,8 @@ Battery: not connected</code></pre>
     <li><b>Voltage sensor:</b> never more than 12.6 V (3 cells) on its screws with this ESP32. Above that it reads wrong, and above about 16 V it can damage the ESP32's pin.</li>
     <li><b>Li-ion cells:</b> use a holder, never short them, don't use dented or warm cells, and charge them only with a proper Li-ion charger. Cells in series slowly drift apart: check each one with the multimeter now and then. If one is far below the others (more than 0.1 V), charge it on its own.</li>
     <li><b>Buck converter:</b> always set to 5.0 V with a multimeter before connecting the ESP32, and never connect its output while the USB is plugged in.</li>
-    <li><b>INA219 limits:</b> up to 26 V and 3.2 A. Fine for up to 6 cells in series and these small boards; not for a car's starter battery.</li>
+    <li><b>ACS712 (5 A) limits:</b> up to 5 A through IP+ / IP−. Fine for these small boards; not for a car's starter battery. Its VCC needs 5 V: never put the battery's voltage on its pins.</li>
+    <li><b>Two + rails:</b> the left one is 5 V, the right one 3.3 V. Joining them would push 5 V into the ESP32's 3.3 V side.</li>
   </ul>
 </section>
 </main>
@@ -661,11 +813,11 @@ Battery: not connected</code></pre>
     return n;
   };
 
-  // ESP32 pins: analog sensors on the left, INA219 and power on the right
+  // ESP32 pins: analog sensors and 5 V on the left, 3.3 V power on the right
   const left = ["EN","VP","VN","D34","D35","D32","D33","D25","D26","D27","D14","D12","D13","GND","VIN"];
   const right = ["D23","D22","TX0","RX0","D21","D19","D18","D5","TX2","RX2","D4","D2","D15","GND","3V3"];
-  const usedLeft = { D34: 1, D35: 1, D33: 1 };
-  const usedRight = { D22: 1, D21: 1, GND: 1, "3V3": 1 };
+  const usedLeft = { VP: 1, D34: 1, D35: 1, D32: 1, D33: 1, GND: 1, VIN: 1 };
+  const usedRight = { GND: 1, "3V3": 1 };
   const ep = document.getElementById("esppins");
   const py = (i) => 140 + i * 29;
   left.forEach((n, i) => {
@@ -681,18 +833,12 @@ Battery: not connected</code></pre>
 
   // The water sensor's stripes
   const st = document.getElementById("stripes");
-  for (let x = 540; x <= 612; x += 12) el("line", { x1: x, y1: 318, x2: x, y2: 410, class: "stripe" }, st);
+  for (let x = 540; x <= 612; x += 12) el("line", { x1: x, y1: 103, x2: x, y2: 195, class: "stripe" }, st);
 
   // Module pins
   const mp = document.getElementById("modpins");
-  const ina = { VCC: 75, GND: 105, SCL: 135, SDA: 165, "Vin−": 200, "Vin+": 230 };
-  const ws = { "−": 310, "+": 345, S: 380 };
-  const vs = { "−": 480, "+": 510, S: 540 };
-  for (const [n, y] of Object.entries(ina)) {
-    const later = n.startsWith("Vin");
-    el("circle", { cx: 420, cy: y, r: 5.5, class: later ? "pin-dim" : "pin" }, mp);
-    el("text", { x: 432, y: y + 4, class: "mod-text", opacity: later ? 0.6 : 1 }, mp, later ? n + " (later)" : n);
-  }
+  const ws = { "−": 95, "+": 130, S: 165 };
+  const vs = { "−": 265, "+": 295, S: 325 };
   for (const [n, y] of Object.entries(ws)) {
     el("circle", { cx: 420, cy: y, r: 5.5, class: "pin" }, mp);
     el("text", { x: 432, y: y + 4, class: "mod-text" }, mp, n);
@@ -712,10 +858,6 @@ Battery: not connected</code></pre>
   const wires = [
     { c: "--w-3v3", d: `M235 ${y3v3} H302`, ends: [[235, y3v3], [302, y3v3]] },
     { c: "--w-gnd", d: `M235 ${yGnd} H334`, ends: [[235, yGnd], [334, yGnd]] },
-    { c: "--w-3v3", d: `M302 ${ina.VCC} H420`, ends: [[302, ina.VCC], [420, ina.VCC]] },
-    { c: "--w-gnd", d: `M334 ${ina.GND} H420`, ends: [[334, ina.GND], [420, ina.GND]] },
-    { c: "--w-scl", d: `M235 ${yR("D22")} H272 V${ina.SCL} H420`, ends: [[235, yR("D22")], [420, ina.SCL]] },
-    { c: "--w-sda", d: `M235 ${yR("D21")} H262 V${ina.SDA} H420`, ends: [[235, yR("D21")], [420, ina.SDA]] },
     { c: "--w-gnd", d: `M334 ${ws["−"]} H420`, ends: [[334, ws["−"]], [420, ws["−"]]] },
     { c: "--w-gnd", d: `M334 ${vs["−"]} H420`, ends: [[334, vs["−"]], [420, vs["−"]]] },
     { c: "--w-wpow", d: `M45 ${yL("D33")} H22 V635 H356 V${ws["+"]} H420`, ends: [[45, yL("D33")], [420, ws["+"]]] },

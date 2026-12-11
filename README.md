@@ -35,7 +35,7 @@ No wires between the units: they all join the same phone hotspot, and each needs
 | Main unit → server | WebSocket `/vehicle`, with `Authorization: Bearer` | `register`, then telemetry about once a second and `heading` on turns: the app's exact messages |
 | Display → server | `POST /api/auth/login`, then Socket.IO | `session:identify`, then `session:assigned` and `vehicles:update`: what the website receives |
 | Main unit → display | UDP broadcast, port 4210, 5 times a second | `{"type":"position","fix":true,"lat":..,"lon":..,"speed":..,"heading":186,"hasHeading":true,"sats":8}` |
-| Health unit → display | UDP broadcast, port 4210, once a second | `{"type":"fuel","ok":true,"calibrated":true,"percent":62.0,"litres":0.62,"mv":1840,...}` and `{"type":"battery","ok":true,"volts":11.84,"amps":0.420,"percent":77,"minutesLeft":330,...}` |
+| Health unit → display | UDP broadcast, port 4210, once a second | `{"type":"fuel","ok":true,"calibrated":true,"percent":62.0,"litres":0.62,"mv":1840,...}` and `{"type":"battery","ok":true,"volts":11.84,"amps":0.420,"percent":77,"soc":77.2,"soh":96,"sohMeasured":true,...}` |
 
 The UDP broadcasts stay on the hotspot. Each unit reads only the `type`s it knows and ignores the rest. **Nothing new goes to the server**: fuel and battery show on the car screen, not the website.
 
@@ -54,7 +54,7 @@ The main unit and display log in with **the same account**, made in the Android 
 | Health unit controller | A second ordinary **ESP32 DevKit** | Have it | Runs the health unit |
 | Fuel sensor | **Water level sensor** (red "Water Sensor" strip, pins S + −) | Have it | Fuel level of a demo tank: analog input 1 |
 | Battery voltage sensor | **Voltage sensor** board (0–25 V, 30 kΩ + 7.5 kΩ divider, pins − + S) | Have it | Battery voltage: analog input 2 |
-| Battery current sensor | **INA219** board (R100 = 0.1 Ω resistor) | Have it | Battery current, so the charge and time left can be counted |
+| Battery current sensor | **ACS712** 5 A board (pins VCC OUT GND, screws IP+ IP−), plus 5 × 10 kΩ resistors | Have it | Battery current: charge used, time left, SOC and SOH |
 | Buck converter | Adjustable step-down | Have it | Battery down to 5 V for the health unit's ESP32 |
 
 A compass measures only direction, not acceleration or rotation, so those are sent to the server as 0. The server and dashboard don't need them.
@@ -168,48 +168,51 @@ Why calibrate: magnets and steel near the sensor (the GPS, the car body, wires) 
 
 ## The health unit (fuel and battery)
 
-A separate ESP32 that measures a **demo tank's** fuel level and the **battery's** voltage, current and charge, and broadcasts them on the hotspot for the car screen. It never talks to the server. Fuel and battery each come from an **analog input**, as in a real car's cluster: a water level sensor for the fuel, and a voltage sensor for the battery. The INA219 adds the current.
+A separate ESP32 that measures a **demo tank's** fuel level and the **battery's** voltage, current, **state of charge (SOC, the battery %)** and **state of health (SOH)**, and broadcasts them on the hotspot for the car screen. It never talks to the server. Each reading is an **analog input**, as in a real car: a water level sensor for the fuel, a voltage sensor for the battery voltage, and an ACS712 Hall-effect sensor for the current.
 
-**Step-by-step beginner guide:** open [docs/health-guide.html](docs/health-guide.html) in a browser (wiring diagram, tick-boxes, the tank and battery setup). The main unit's is [docs/build-guide.html](docs/build-guide.html).
+**Step-by-step beginner guide:** open [docs/health-guide.html](docs/health-guide.html) in a browser (wiring diagrams, tick-boxes, the tank, battery, SOC and SOH). The main unit's is [docs/build-guide.html](docs/build-guide.html).
 
 > **Never put the water level sensor in a real petrol tank.** Its stripes carry current in the open and aren't sealed. Petrol doesn't conduct anyway, so it wouldn't read. Use a glass or bottle of **water** as the demo tank.
 
 ### Wiring
 
-The two analog inputs must be **ADC1** pins (GPIO32 to 39), because ADC2 pins stop working while Wi-Fi is on. On the ESP32 DevKit all of those are on the **left-hand side**; the INA219 stays on the right.
+Analog inputs must be **ADC1** pins (GPIO32 to 39), because ADC2 pins stop working while Wi-Fi is on. On the ESP32 DevKit all of those are on the **left-hand side**.
+
+The breadboard has **two pairs of rails**: the right-hand ones are **3.3 V** (from `3V3`) for the water and voltage sensors, and the left-hand ones are **5 V** (from `VIN`) for the ACS712, which needs 5 V. **Never join the two + rails.**
 
 | From | To |
 |---|---|
-| ESP32 **3V3** | **+** rail |
-| ESP32 **GND** | **−** rail |
-| INA219 **VCC** / **GND** | + rail / − rail |
-| INA219 **SDA** | **D21** |
-| INA219 **SCL** | **D22** |
-| Water sensor **−** | − rail |
+| ESP32 **3V3** / **GND** (right side) | right + rail / right − rail |
+| Water sensor **−** | right − rail |
 | Water sensor **+** | **D33** (the ESP32 switches it on for 10 ms per reading, so the stripes don't corrode) |
 | Water sensor **S** | **D34** |
-| Voltage sensor **−** | − rail |
-| Voltage sensor **S** | **D35** |
-| Voltage sensor **+** | nothing: leave it empty |
+| Voltage sensor **−** / **S** | right − rail / **D35** (its **+** pin stays empty) |
+| ESP32 **VIN** / **GND** (left side) | left + rail (**5 V**) / left − rail |
+| ACS712 **VCC** / **GND** | left + rail (5 V) / left − rail |
+| ACS712 **OUT** | 10 kΩ → **row A**; row A → 10 kΩ → left − rail; row A → **D32** |
+| Left + rail (5 V) | 20 kΩ (two 10 kΩ) → **row B**; row B → 10 kΩ → left − rail; row B → **VP** (GPIO36) |
 
-Stand the water sensor upright in the tank, stripes down, with its small parts at the top **above** the water. Only the striped part (about 4 cm) measures, so the tank's "empty" to "full" must fit within the stripes.
+Why the resistors: the ACS712's output sits at **half its supply at 0 A** (about 2.5 V) and moves 185 mV per amp. 2.5 V is above what the ESP32 reads accurately, so two 10 kΩ halve it. Its supply is about 4.7 V on USB and 5.0 V on the buck converter, and both its zero and its 185 mV/A follow the supply. So the ESP32 also measures the 5 V rail (a third of it, on VP) and corrects for it: the readings stay right when you change from USB to the battery.
+
+Stand the water sensor upright in the tank, stripes down, with its small parts at the top **above** the water. Only the striped part (about 4 cm) measures.
 
 **The battery side** (when you're ready to connect a battery). Use **3 cells in series** (9.0 V empty, 12.6 V full):
 
 ```
- Battery +  ──►  INA219 Vin+  ── 0.1 Ω ──  INA219 Vin-  ──►  Buck converter IN+
+ Battery +  ──►  ACS712 IP+  ── (inside the chip) ──  ACS712 IP-  ──►  Buck converter IN+
      │
      └──►  Voltage sensor VCC (screw)
  Battery −  ──►  Voltage sensor GND (screw)
- Battery −  ──────────────────────────────────────────────►  Buck converter IN−
-                                                         └─►  − rail (ESP32 GND): one shared ground
- Buck converter OUT+ (set to 5.0 V first!) ──► ESP32 VIN,   OUT− ──► ESP32 GND
+ Battery −  ──────────────────────────────────────────────────────►  Buck converter IN−
+                                                                └─►  − rails (ESP32 GND): one shared ground
+ Buck converter OUT+ (set to 5.0 V first!) ──► left + rail (ESP32 VIN),   OUT− ──► left − rail
 ```
 
-- **Not 4 cells in series.** The voltage sensor divides by 5, and the ESP32 reads up to about 2.5 V well, so about 12.5 V is its limit here. 4 cells reach 16.8 V.
-- **Set the buck converter to 5.0 V with a multimeter before connecting it to the ESP32.** Turn its small screw while measuring OUT+ to OUT−. Too high a voltage destroys the ESP32.
-- **Don't connect the buck output to VIN while the ESP32's USB is plugged in.** For testing on USB, leave OUT+ unconnected: the sensors still read the battery.
-- **Use a battery holder**, never wires soldered or taped to cells. Cells in series drift apart without a balancing board, so check each cell's voltage now and then, and charge them with a proper Li-ion charger.
+- **Type `zero` before any current flows through IP+ / IP−** (ESP32 on USB, battery not wired yet), so the ACS712's zero is right.
+- **Not 4 cells in series.** The voltage sensor divides by 5, and the ESP32 reads up to about 2.5 V well, so about 12.5 V is its limit here.
+- **Set the buck converter to 5.0 V with a multimeter before connecting it to the ESP32.**
+- **Don't connect the buck output while the ESP32's USB is plugged in.**
+- **Use a battery holder**, never wires soldered or taped to cells, and charge with a proper Li-ion charger.
 
 ### Setting up
 
@@ -218,13 +221,13 @@ Stand the water sensor upright in the tank, stripes down, with its small parts a
 3. It prints:
    ```
    [Tank] levels: 0% -, 25% -, 50% -, 75% -, 100% - | not calibrated: type point 0 ... point 100
-   [Battery] 3 cells in series, 3000 mAh, voltage trim 1.000
-   [Battery] INA219 ready
-   [Wi-Fi] Connected, address 10.40.78.70; sending to the screen on port 4210
-   [Status] fuel: 4 mV | battery: no battery (0.00 V) | INA219 0.00 V | Wi-Fi: connected
+   [Battery] 3 cells in series, 3000 mAh when new, voltage trim 1.000
+   [Current] ACS712 zero 0.5000 of its supply, sensitivity trim 1.000
+   [Status] fuel: 142 mV | battery: no battery (0.71 V) | current: 0 mA, 0.00 W | 5V rail 4.72 V | Wi-Fi: connected
    ```
-4. **Calibrate the tank** at 5 levels (no measuring needed): with the tank **empty**, type `point 0`. Pour water to about a quarter of the stripes, wait for it to settle, type `point 25`. Then `point 50`, `point 75`, and `point 100` with the water at the top of the stripes. The sensor's reading isn't a straight line, so more levels make the middle more accurate; `empty` and `full` alone also work. Optionally type `litres 1` (how much it holds when full) to see litres too.
-5. **Set the battery**: it starts at `cells 3`, `mah 3000`. Measure the battery with a multimeter and type what it shows, such as `vcal 12.43`, so the voltage sensor agrees with it. With the INA219 connected, `vcal ina` copies its voltage instead.
+4. **Calibrate the tank** at 5 levels: with the tank **empty**, `point 0`; water at ¼, ½ and ¾ of the stripes, `point 25`, `point 50`, `point 75`; at the top of the stripes, `point 100`. Optionally `litres 1`.
+5. **Set the current sensor**: with nothing through IP+ / IP−, type `zero`.
+6. **Set the battery**: it starts at `cells 3`, `mah 3000`. Measure the battery with a multimeter and type what it shows, such as `vcal 12.43`. Optionally, with a multimeter in series on the battery wire, `ical 0.32` (the amps it shows).
 
 | Command | What it does |
 |---|---|
@@ -232,17 +235,27 @@ Stand the water sensor upright in the tank, stripes down, with its small parts a
 | `empty` / `full` | The same as `point 0` / `point 100` |
 | `litres 1` | The tank holds 1 litre when full |
 | `cells 3` | Cells in series (1 to 3) |
-| `mah 3000` | Battery capacity |
-| `vcal 12.43` / `vcal ina` | Correct the voltage sensor to a multimeter / to the INA219 |
+| `mah 3000` | Each cell's capacity when new (SOH compares against it) |
+| `vcal 12.43` | Correct the voltage sensor to a multimeter |
+| `zero` | No current flowing: remember the ACS712's zero |
+| `ical 0.32` | Correct the ACS712 to a multimeter in series |
+| `iflip` | Discharging shows negative: swap the current's direction |
+| `soh` | Show SOC, SOH, capacity and internal resistance |
+| `captest` / `captest stop` | From full, measure the capacity by running it down to 3.0 V per cell / cancel |
+| `sohreset` | Forget the learnt capacity (after fitting new cells) |
 | `watch` | Readings 5 times a second; Enter stops |
 | `reset` | Forget all of these |
 
-Everything is saved in the ESP32.
+Everything is saved in the ESP32, including what it learns about the battery.
 
 ### How it works it out
 
-- **Fuel**: twice a second the ESP32 switches the water sensor on for 10 ms, averages 16 readings of its S pin in millivolts, and switches it off. It uses the middle of the last 5 readings, so a ripple doesn't make it jump. **Percent** comes from the saved levels, with a straight line between the two nearest. Litres = percent × capacity, right for straight-sided tanks.
-- **Battery**: the voltage sensor gives a fifth of the battery's voltage to D35; × 5 × the `vcal` trim gives the voltage. The INA219 measures the current, from the tiny voltage across its 0.1 Ω resistor. **Charge %** starts from the voltage per cell (an 18650 is 4.2 V full, 3.0 V empty), then counts the current going out, as phones do, drifting gently back to the voltage figure when the load is light. **Time left** = charge left ÷ current. Without the INA219 it still shows the voltage and charge %, from the voltage alone, but no time left.
+- **Fuel**: twice a second the ESP32 switches the water sensor on for 10 ms, averages 16 readings, and switches it off. It uses the middle of the last 5 readings. **Percent** comes from the saved levels, with a straight line between the two nearest.
+- **Current**: 10 times a second it averages 64 readings of the ACS712 and of its 5 V supply. Current = (OUT − zero × supply) ÷ (185 mV × supply ÷ 5 V). Under 20 mA counts as 0, the sensor's own noise.
+- **SOC** (battery %): starts from the voltage per cell (an 18650 is 4.2 V full, 3.0 V empty), then counts the charge going out and in (coulomb counting). Whenever the battery **rests**, meaning a light load under a 20th of its capacity (150 mA for 3000 mAh) for 2 minutes, it settles on the resting voltage's figure, allowing for the voltage dip from the internal resistance.
+- **SOH**: today's full capacity ÷ the capacity when new. It learns it **on its own**: each time the SOC at a resting point has moved by 25 % or more since the last one, capacity = charge counted in between ÷ that change. Or **exactly** with `captest`: from full, run it down to 3.0 V per cell while counting. Until then it assumes 100 % and the screen shows `SOH ~100%`.
+- **Internal resistance**: from the voltage dip when the current jumps by 0.4 A or more.
+- **Time left** = charge left ÷ current.
 - **Alerts**: fuel below 15% and battery below 20% turn red and say LOW on the screen (`FUEL_LOW_PERCENT`, `BATTERY_LOW_PERCENT` in `config.h`).
 
 On the screen they appear under **Fuel • Battery** in the side panel. The main unit's heading now also reaches the screen straight over the hotspot, so the compass there turns instantly and works without internet.
@@ -268,7 +281,7 @@ Checked before this was handed over:
 - `tools/protocol_check.py` passed all of its checks against the real server code with a temporary database and `REQUIRE_VEHICLE_TOKEN` on: login, device link, register, telemetry, headings, the Socket.IO session, the road outline reaching the screen, and both refusal messages the firmware looks for.
 - The screen's reading of `vehicles:update` was tested on **real messages recorded from the server** while its own simulators drove through 14 of the 15 alerts. Its wording matched what the website's `NarrowRoadAlert` component shows for the same messages, word for word.
 - The screen layouts in `docs/screens/` were drawn by the real screen code from those recorded messages.
-- The health unit **compiles**, and its fuel and battery arithmetic passes 40 laptop tests. The screen's new Fuel • Battery section was drawn by the preview tool and fits on every alert screen, including Mountain Mode. It hasn't run on the real water level sensor, voltage sensor or INA219 yet.
+- The health unit **compiles**, and its fuel, current, SOC and SOH arithmetic passes 73 laptop tests. The screen's new Fuel • Battery section was drawn by the preview tool and fits on every alert screen, including Mountain Mode. It hasn't run on the real ACS712 yet.
 
 Not checked, because it needs the physical parts:
 
@@ -304,8 +317,7 @@ display-unit/              3.5-inch screen firmware (PlatformIO, LVGL, TFT_eSPI)
   host-tests/              tests on recorded server messages; screen preview
 health-unit/               fuel and battery firmware (PlatformIO)
   include/config.h         pins, battery defaults, alert levels
-  src/analog_inputs.cpp    water level sensor and voltage sensor: the two analog inputs
-  src/ina219.cpp           INA219: battery current (and voltage, for checking)
+  src/analog_inputs.cpp    water level sensor and the other analog inputs (voltage, ACS712, its 5 V)
   src/health_math.cpp      fuel %, battery charge and time left
   host-tests/              tests that run on a laptop
 tools/protocol_check.py    checks a server accepts the hardware's messages
