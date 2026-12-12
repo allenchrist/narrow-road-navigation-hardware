@@ -168,7 +168,7 @@ Why calibrate: magnets and steel near the sensor (the GPS, the car body, wires) 
 
 ## The health unit (fuel and battery)
 
-A separate ESP32 that measures a **demo tank's** fuel level and the **battery's** voltage, current, **state of charge (SOC, the battery %)** and **state of health (SOH)**, and broadcasts them on the hotspot for the car screen. It never talks to the server. Each reading is an **analog input**, as in a real car: a water level sensor for the fuel, a voltage sensor for the battery voltage, and an ACS712 Hall-effect sensor for the current.
+A separate ESP32 that measures a **demo tank's** fuel level and the **battery's** voltage, current, **state of charge (SOC, the battery %)** and **state of health (SOH)**, and broadcasts them on the hotspot for the car screen. It also sends them over **Bluetooth (BLE GATT)** to the SmartVehicleDashboard Android app, which shows them live and uploads them to the server: see [docs/BLUETOOTH.md](docs/BLUETOOTH.md). The unit itself never talks to the server. Each reading is an **analog input**, as in a real car: a water level sensor for the fuel, a voltage sensor for the battery voltage, and an ACS712 Hall-effect sensor for the current.
 
 **Step-by-step beginner guide:** open [docs/health-guide.html](docs/health-guide.html) in a browser (wiring diagrams, tick-boxes, the tank, battery, SOC and SOH). The main unit's is [docs/build-guide.html](docs/build-guide.html).
 
@@ -281,7 +281,7 @@ Checked before this was handed over:
 - `tools/protocol_check.py` passed all of its checks against the real server code with a temporary database and `REQUIRE_VEHICLE_TOKEN` on: login, device link, register, telemetry, headings, the Socket.IO session, the road outline reaching the screen, and both refusal messages the firmware looks for.
 - The screen's reading of `vehicles:update` was tested on **real messages recorded from the server** while its own simulators drove through 14 of the 15 alerts. Its wording matched what the website's `NarrowRoadAlert` component shows for the same messages, word for word.
 - The screen layouts in `docs/screens/` were drawn by the real screen code from those recorded messages.
-- The health unit **compiles**, and its fuel, current, SOC and SOH arithmetic passes 73 laptop tests. The screen's new Fuel • Battery section was drawn by the preview tool and fits on every alert screen, including Mountain Mode. It hasn't run on the real ACS712 yet.
+- The health unit **compiles**, and its fuel, current, SOC and SOH arithmetic and its Bluetooth packet pass 77 laptop tests. The screen's new Fuel • Battery section was drawn by the preview tool and fits on every alert screen, including Mountain Mode. It hasn't run on the real ACS712 yet.
 
 Not checked, because it needs the physical parts:
 

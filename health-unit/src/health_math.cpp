@@ -274,3 +274,43 @@ float BatteryModel::minutesLeft(float milliamps) const {
   if (!started_ || milliamps < 20) return -1;
   return remainingMah() / milliamps * 60.0f;
 }
+
+// ── Bluetooth packet ────────────────────────────────────────────────────────
+
+namespace {
+
+void putU16(uint8_t *p, uint16_t v) {
+  p[0] = v & 0xFF;
+  p[1] = v >> 8;
+}
+
+// value x scale, rounded, or 0xFFFF when unknown (below 0) or too big
+uint16_t scaledU16(float value, float scale) {
+  if (value < 0) return 0xFFFF;
+  float v = value * scale + 0.5f;
+  return v >= 65535 ? 0xFFFE : static_cast<uint16_t>(v);
+}
+
+int16_t clampI16(float value) {
+  if (value > 32767) return 32767;
+  if (value < -32768) return -32768;
+  return static_cast<int16_t>(value < 0 ? value - 0.5f : value + 0.5f);
+}
+
+}  // namespace
+
+void encodeVehicleStatus(const VehicleStatus &s, uint8_t *out) {
+  out[0] = kStatusVersion;
+  out[1] = (s.fuelOk ? 1 : 0) | (s.fuelCalibrated ? 2 : 0) | (s.batteryPresent ? 4 : 0) |
+           (s.currentOk ? 8 : 0) | (s.sohMeasured ? 16 : 0) | (s.fuelLow ? 32 : 0) |
+           (s.batteryLow ? 64 : 0);
+  putU16(out + 2, scaledU16(s.fuelPercent, 10));
+  putU16(out + 4, scaledU16(s.fuelLitres, 100));
+  putU16(out + 6, scaledU16(s.batteryVolts, 1000));
+  putU16(out + 8, static_cast<uint16_t>(clampI16(s.milliamps)));
+  putU16(out + 10, scaledU16(s.soc, 10));
+  out[12] = s.soh < 0 ? 0xFF : static_cast<uint8_t>(s.soh > 100 ? 100 : s.soh + 0.5f);
+  out[13] = static_cast<uint8_t>(s.cells);
+  int16_t minutes = s.minutesLeft < 0 ? -1 : clampI16(s.minutesLeft);
+  putU16(out + 14, static_cast<uint16_t>(minutes));
+}

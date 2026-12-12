@@ -233,6 +233,40 @@ int main() {
   r.forgetLearnt();
   check(!r.sohMeasured() && near(r.soh(), 100, 0.01f), "soh: sohreset goes back to an assumed 100%");
 
+  // Bluetooth packet: the example the Android app's parser is checked against
+  VehicleStatus vs;
+  vs.fuelOk = vs.fuelCalibrated = vs.batteryPresent = vs.currentOk = vs.sohMeasured = true;
+  vs.fuelPercent = 62.5f;
+  vs.fuelLitres = 0.62f;
+  vs.batteryVolts = 11.86f;
+  vs.milliamps = 420;
+  vs.soc = 72.4f;
+  vs.soh = 96;
+  vs.cells = 3;
+  vs.minutesLeft = 330;
+  uint8_t pkt[kStatusBytes];
+  encodeVehicleStatus(vs, pkt);
+  const uint8_t expected[kStatusBytes] = {0x01, 0x1F, 0x71, 0x02, 0x3E, 0x00, 0x54, 0x2E,
+                                          0xA4, 0x01, 0xD4, 0x02, 0x60, 0x03, 0x4A, 0x01};
+  bool same = true;
+  for (int i = 0; i < kStatusBytes; i++) same = same && pkt[i] == expected[i];
+  check(same, "ble: the example status packs to 01 1F 71 02 3E 00 54 2E A4 01 D4 02 60 03 4A 01");
+
+  VehicleStatus unknown;
+  encodeVehicleStatus(unknown, pkt);
+  const uint8_t blank[kStatusBytes] = {0x01, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00,
+                                       0x00, 0x00, 0xFF, 0xFF, 0xFF, 0x03, 0xFF, 0xFF};
+  same = true;
+  for (int i = 0; i < kStatusBytes; i++) same = same && pkt[i] == blank[i];
+  check(same, "ble: nothing known yet packs as all-ones");
+
+  VehicleStatus charging;
+  charging.milliamps = -600;
+  charging.fuelLow = charging.batteryLow = true;
+  encodeVehicleStatus(charging, pkt);
+  check(pkt[8] == 0xA8 && pkt[9] == 0xFD, "ble: -600 mA (charging) packs as A8 FD");
+  check(pkt[1] == 0x60, "ble: fuel low and battery low set flags 5 and 6");
+
   if (failures) {
     printf("\n%d health test(s) FAILED\n", failures);
     return 1;

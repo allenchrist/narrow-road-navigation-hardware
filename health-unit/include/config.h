@@ -41,6 +41,9 @@
 #define FUEL_LOW_PERCENT 15
 #define BATTERY_LOW_PERCENT 20
 
+// ── Bluetooth (to the phone app) ────────────────────────────────────────────
+#define BLE_DEVICE_NAME "NarrowRoad-Health"  // the name the phone app looks for
+
 // ── Sending ─────────────────────────────────────────────────────────────────
 #define UDP_PORT 4210          // the car screen listens on this port (LOCAL_UDP_PORT in its config.h)
 #define SEND_INTERVAL_MS 1000

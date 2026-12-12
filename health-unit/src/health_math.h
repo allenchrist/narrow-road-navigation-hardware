@@ -159,3 +159,41 @@ class BatteryModel {
   TestState test_ = TestState::Idle;
   float testStartMah_ = 0, testStartSoc_ = 0, testCutoff_ = 3.0f;
 };
+
+// ── Bluetooth: the Vehicle Status packet ────────────────────────────────────
+
+// What the phone app receives over Bluetooth (the GATT characteristic
+// "Vehicle Status"), 16 bytes, little-endian. Unknown values are sent as
+// all ones (0xFFFF, 0xFF) or -1. The Android app's parser mirrors this, so
+// change both together, and bump kStatusVersion.
+//
+//   byte  0      version (1)
+//   byte  1      flags: bit 0 fuel sensor answers, 1 tank calibrated,
+//                2 battery connected, 3 current sensor answers,
+//                4 SOH measured (not assumed), 5 fuel low, 6 battery low
+//   bytes 2-3    fuel %          x 10   (uint16, 0 to 1000)
+//   bytes 4-5    fuel litres     x 100  (uint16)
+//   bytes 6-7    battery volts   x 1000 (uint16, millivolts)
+//   bytes 8-9    current, mA, + while discharging (int16)
+//   bytes 10-11  SOC %           x 10   (uint16)
+//   byte  12     SOH %                  (uint8)
+//   byte  13     cells in series        (uint8)
+//   bytes 14-15  minutes left           (int16, -1 if not discharging)
+struct VehicleStatus {
+  bool fuelOk = false, fuelCalibrated = false, batteryPresent = false, currentOk = false;
+  bool sohMeasured = false, fuelLow = false, batteryLow = false;
+  float fuelPercent = -1;   // -1 unknown
+  float fuelLitres = -1;
+  float batteryVolts = 0;
+  float milliamps = 0;
+  float soc = -1;
+  float soh = -1;
+  int cells = 3;
+  float minutesLeft = -1;
+};
+
+constexpr uint8_t kStatusVersion = 1;
+constexpr int kStatusBytes = 16;
+
+// Packs a status into out (kStatusBytes long)
+void encodeVehicleStatus(const VehicleStatus &s, uint8_t *out);

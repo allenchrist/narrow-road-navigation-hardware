@@ -7,7 +7,8 @@
 //     current, with an ACS712 (analog input), and works out its state of
 //     charge (SOC, the battery %), state of health (SOH) and time left
 // and broadcasts them on the hotspot once a second (UDP port 4210), where
-// the car screen hears them.
+// the car screen hears them, and over Bluetooth (GATT) to the phone app,
+// which uploads them to the server.
 //
 // It never talks to the server: the website stays exactly as it is.
 //
@@ -20,6 +21,7 @@
 #include <WiFiUdp.h>
 
 #include "analog_inputs.h"
+#include "ble_link.h"
 #include "config.h"
 #include "health_math.h"
 #include "secrets.h"
@@ -34,6 +36,7 @@ BatteryModel battery;
 FuelCurve curve;
 CurrentCalibration currentCal;
 WiFiUDP udp;
+BleLink ble;
 Preferences prefs;
 
 const int kLevels[FuelCurve::kPoints] = {0, 25, 50, 75, 100};
@@ -169,6 +172,29 @@ bool batteryPresent() { return batteryVolts > 1.0f && battery.started(); }
 
 float currentFuelPercent() { return water.ok() ? fuelPercent(curve, water.millivolts()) : -1; }
 
+// Everything the phone app gets over Bluetooth
+VehicleStatus currentStatus() {
+  VehicleStatus s;
+  float fuel = currentFuelPercent();
+  bool present = batteryPresent();
+  s.fuelOk = water.ok();
+  s.fuelCalibrated = curve.valid();
+  s.fuelPercent = fuel;
+  s.fuelLitres = fuelLitres(curve, fuel);
+  s.fuelLow = fuel >= 0 && fuel < FUEL_LOW_PERCENT;
+  s.batteryPresent = present;
+  s.batteryVolts = batteryVolts;
+  s.currentOk = currentOk;
+  s.milliamps = batteryMa;
+  s.soc = present ? battery.soc() : -1;
+  s.soh = present ? battery.soh() : -1;
+  s.sohMeasured = battery.sohMeasured();
+  s.batteryLow = present && battery.soc() < BATTERY_LOW_PERCENT;
+  s.cells = battery.cells();
+  s.minutesLeft = present && currentOk ? battery.minutesLeft(batteryMa) : -1;
+  return s;
+}
+
 // ── Sending to the screen ───────────────────────────────────────────────────
 
 void sendPacket(const char *json) {
@@ -238,6 +264,7 @@ void printReadings(const char *tag) {
 
   if (strcmp(tag, "Status") == 0) {
     Serial.printf(" | Wi-Fi: %s", WiFi.status() == WL_CONNECTED ? "connected" : "not connected");
+    Serial.printf(" | Bluetooth: %s", ble.connected() ? "phone connected" : "waiting for the phone");
   }
   Serial.println();
 }
@@ -500,6 +527,9 @@ void setup() {
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+
+  ble.begin(BLE_DEVICE_NAME);
+  Serial.printf("[Bluetooth] Advertising as %s for the phone app\n", BLE_DEVICE_NAME);
   Serial.println("Type help for the tank and battery commands");
 }
 
@@ -524,9 +554,17 @@ void loop() {
     }
   }
 
-  if (wifiUp && now - lastSendMs >= SEND_INTERVAL_MS) {
+  if (now - lastSendMs >= SEND_INTERVAL_MS) {
     lastSendMs = now;
-    sendReadings();
+    if (wifiUp) sendReadings();     // to the car screen
+    ble.publish(currentStatus());   // to the phone app
+  }
+
+  // Say when the phone connects or leaves
+  static bool phoneWas = false;
+  if (ble.connected() != phoneWas) {
+    phoneWas = ble.connected();
+    Serial.println(phoneWas ? "[Bluetooth] Phone connected" : "[Bluetooth] Phone disconnected; advertising again");
   }
 
   if (watching) {
