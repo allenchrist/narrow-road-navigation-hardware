@@ -36,6 +36,9 @@ struct BatteryReading {
   float soh = -1;          // state of health, -1 if not sent
   bool sohMeasured = false;  // false: assumed 100% until the health unit learns it
   float minutesLeft = -1;
+  float capacityMah = -1;  // today's full capacity, as the health unit has learnt it
+  int cells = 0;           // cells in series
+  bool currentOk = false;  // the current sensor is answering
   bool low = false;
   uint32_t receivedMs = 0;
 };

@@ -23,7 +23,7 @@
 #define LV_TICK_CUSTOM_SYS_TIME_EXPR (millis())
 
 #define LV_DISP_DEF_REFR_PERIOD 30
-#define LV_INDEV_DEF_READ_PERIOD 30
+#define LV_INDEV_DEF_READ_PERIOD 20  // touch read every 20 ms
 #define LV_DPI_DEF 160
 
 // Standard printf, so "%.1f" works in label text

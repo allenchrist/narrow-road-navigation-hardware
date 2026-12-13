@@ -143,7 +143,9 @@ Everything you might change is in each unit's `include/config.h`: the server add
 
 The car appears on the admin page's Live map, like a phone. The NEO-6M needs open sky (outdoors, not by a window) the first time, and can take 2 to 5 minutes to get a fix. Its small LED starts blinking once it has one. `chars` going up means the ESP32 is hearing the GPS, fix or not.
 
-**Display**: "Waiting for the main unit to connect" until the main unit is sending, then the map and alerts. The first time, run the touch calibration (add `-DTOUCH_CALIBRATE=1` to `build_flags` in `display-unit/platformio.ini`, upload, touch the four arrows, copy the line it prints in the serial monitor over `TOUCH_CAL_DATA` in `board.h`, then remove the flag and upload again).
+**Display**: the first time it starts, it asks for **touch calibration**: an arrow appears in each corner in turn; touch each arrow's tip with a fingertip or pen. The calibration is saved on the board and kept through power-offs and new uploads. To calibrate again, hold a finger on the screen while it starts, or type `touchcal` in the serial monitor.
+
+Then the **Cluster page** shows only speed, fuel % and battery %. **Tap the battery gauge** to open the **Battery page** (state of charge, state of health, depth of discharge, voltage, current, power, time left, cells and capacity); **Back** returns. At a narrow road, or whenever there's an alert, the **Narrow Road page** opens by itself over both.
 
 ### Calibrating the heading
 
@@ -307,7 +309,7 @@ main-unit/                 ESP32 / ESP32-S3 firmware (PlatformIO)
   src/server_link.cpp      login, device link, /vehicle WebSocket
   host-tests/              tests that run on a laptop
 display-unit/              3.5-inch screen firmware (PlatformIO, LVGL, TFT_eSPI)
-  include/board.h          the board's pins and touch calibration
+  include/board.h          the board's pins and touch type (resistive XPT2046 or capacitive GT911)
   src/display_hw.cpp       the panel, the touch controller and LVGL
   src/local_listener.cpp   position, fuel and battery broadcasts from the other units
   src/server_session.cpp   login and Socket.IO, as the website does

@@ -43,3 +43,6 @@
 #define NARROW_PAGE_HOLD_MS 3000
 // The speed dial's top speed, in km/h
 #define CLUSTER_MAX_KMH 120
+
+// The Battery page goes back to the Cluster page by itself after this long
+#define BATTERY_PAGE_TIMEOUT_MS 30000

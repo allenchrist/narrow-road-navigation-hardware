@@ -52,10 +52,13 @@ void LocalListener::update(uint16_t port) {
       b.volts = doc["volts"] | 0.0f;
       b.amps = doc["amps"] | 0.0f;
       b.watts = doc["watts"] | 0.0f;
-      b.percent = doc["percent"] | -1.0f;
+      b.percent = doc["soc"] | (doc["percent"] | -1.0f);  // soc has the decimal
       b.soh = doc["soh"] | -1.0f;
       b.sohMeasured = doc["sohMeasured"] | false;
       b.minutesLeft = doc["minutesLeft"] | -1.0f;
+      b.capacityMah = doc["capacityMah"] | -1.0f;
+      b.cells = doc["cells"] | 0;
+      b.currentOk = doc["current"] | false;
       b.low = doc["low"] | false;
       b.receivedMs = now;
       battery_ = b;

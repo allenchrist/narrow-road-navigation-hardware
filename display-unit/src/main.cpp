@@ -19,6 +19,29 @@ namespace {
 ServerSession session;
 LocalListener local;
 uint32_t lastStatusMs = 0;
+String serialLine;
+
+// Typed in the serial monitor:
+//   touchcal  calibrate the touch screen again (restarts the screen)
+void readSerialCommand() {
+  while (Serial.available()) {
+    char c = Serial.read();
+    if (c != '\n' && c != '\r') {
+      if (serialLine.length() < 32) serialLine += c;
+      continue;
+    }
+    serialLine.trim();
+    if (serialLine == "touchcal") {
+      Serial.println("[Touch] Calibration forgotten: restarting to calibrate again");
+      displayForgetTouchCalibration();
+      delay(200);
+      ESP.restart();
+    } else if (serialLine.length()) {
+      Serial.println("Commands: touchcal");
+    }
+    serialLine = "";
+  }
+}
 
 }  // namespace
 
@@ -55,7 +78,10 @@ void loop() {
              f.litres, f.low);
   const BatteryReading &b = local.battery();
   uiShowBattery(b.receivedMs && now - b.receivedMs < HEALTH_FRESH_MS, b.ok, b.volts, b.amps,
-                b.percent, b.minutesLeft, b.low, b.soh, b.sohMeasured);
+                b.percent, b.minutesLeft, b.low, b.soh, b.sohMeasured, b.capacityMah, b.cells,
+                b.currentOk);
+
+  readSerialCommand();
 
   uiTick();
   displayLoop();

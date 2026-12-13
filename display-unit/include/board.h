@@ -28,11 +28,19 @@
 #define LCD_CS 15
 #define LCD_DC 2
 
-// ── Touch (GT911, capacitive, own I2C pins) ────────────────────────────────
+// ── Touch ──────────────────────────────────────────────────────────────────
+// This board (E32R35T) has RESISTIVE touch: an XPT2046 on the display's SPI
+// bus, chip select GPIO 33 (TOUCH_CS in platformio.ini), interrupt GPIO 36.
+// It's calibrated on the screen the first time and the result is saved.
+// How hard a press must be to count (TFT_eSPI's units): lower = lighter touch
+#define TOUCH_PRESSURE 350
+
+// The CAPACITIVE version of the board uses a GT911 instead. Only for that
+// board: set TOUCH_GT911 to 1 here and remove -DTOUCH_CS=33 from platformio.ini.
+#define TOUCH_GT911 0
 #define TOUCH_SDA 33
 #define TOUCH_SCL 32
 #define TOUCH_INT -1  // not used: the touch is polled
 #define TOUCH_RST 25
-// How the touch panel's axes are turned to match LCD_ROTATION. If dragging
-// on the side panel moves the wrong way, change ROTATION_LEFT to ROTATION_RIGHT.
+// How the GT911's axes are turned to match LCD_ROTATION
 #define TOUCH_ROTATION ROTATION_LEFT

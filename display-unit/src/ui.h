@@ -4,24 +4,28 @@
 
 #include "fleet.h"
 
-// The car screen: two pages on the 3.5-inch 480x320 screen (landscape),
-// which switch by themselves.
+// The car screen: pages on the 3.5-inch 480x320 screen (landscape).
 //
-// Cluster page, on ordinary roads, like a car's instrument cluster:
+// Cluster page, on ordinary roads, like a car's instrument cluster: only the
+// three things a driver glances at
 //   top        clock, server and GPS status
-//   middle     a big speed dial, with fuel on the left and battery on the right
-//   bottom     heading and the kind of road
+//   middle     a big speed dial, fuel % on the left and battery % on the right
+// Touching the battery percentage (anywhere on its gauge) opens the Battery page: state of charge, state
+// of health, depth of discharge, voltage, current, power, time left. Back
+// returns to the Cluster page.
 //
 // Narrow Road page, at a narrow road's entrance, inside one, or whenever
-// there's an alert, laid out like the website's dashboard:
-//   top bar    name, server status, clock
-//   map        your car in the middle, narrow road outlines, the road ahead
-//              at an entrance, other cars with queue numbers, hairpins
-//   alert card over the top of the map: icon, title, detail, note, the
-//              give-way road picture and steps
-//   side panel heading, road, vehicles in this road, Mountain Mode, and
-//              speed at the bottom. It scrolls up and down when there is
-//              more than fits.
+// there's an alert. It opens by itself, over the Cluster and Battery pages,
+// so an alert is never hidden:
+//   top bar    Narrow Road logo and name; server and GPS status; clock
+//   map        the whole width: your car (a car icon, turned to the heading),
+//              narrow road outlines glowing in the alert's colour, the road
+//              ahead at an entrance, other cars with queue numbers, hairpins
+//   panel      floating top left: heading, road (amber inside a narrow road),
+//              vehicles in this road, Mountain Mode
+//   alert card floating top right, filled with the alert's colour: icon,
+//              title, detail, note, and the give-way picture and steps
+//   speed      a big number, bottom left
 void uiBegin();
 
 void uiShowFleet(const Fleet &fleet);
@@ -46,8 +50,15 @@ void uiShowLocalSpeed(bool fresh, float speedMps);
 void uiShowFuel(bool fresh, bool ok, bool calibrated, float percent, float litres, bool low);
 // Battery: percent is the state of charge (SOC); soh the state of health,
 // -1 if unknown, with sohMeasured false while it's only assumed.
+// capacityMah is today's full capacity, -1 if unknown; cells the cells in
+// series, 0 if unknown; currentOk false when the current sensor isn't answering.
 void uiShowBattery(bool fresh, bool ok, float volts, float amps, float percent,
-                   float minutesLeft, bool low, float soh = -1, bool sohMeasured = false);
+                   float minutesLeft, bool low, float soh = -1, bool sohMeasured = false,
+                   float capacityMah = -1, int cells = 0, bool currentOk = true);
+
+// The Battery page, as if its gauge or Back were tapped
+void uiOpenBatteryDetails();
+void uiCloseBatteryDetails();
 
 // Call often: clock, flashing danger alerts
 void uiTick();
