@@ -32,14 +32,33 @@ constexpr int kSpeedBoxH = 68;
 // The part of the map not covered by the panel: the car is drawn in its middle
 constexpr int kFreeMapCx = (kCardX + LCD_WIDTH) / 2;
 
-// Cluster page: the speed dial in the middle, fuel and battery either side
-constexpr int kDialCx = LCD_WIDTH / 2, kDialCy = 176;
-constexpr int kDialR = 112;       // outer edge of the blue ring
+// Cluster page: the speed dial in the middle, fuel and battery either side,
+// and the gear buttons along the bottom
+constexpr int kDialCx = LCD_WIDTH / 2, kDialCy = 148;
+constexpr int kDialR = 100;       // outer edge of the blue ring
 constexpr int kDialRing = 12;     // its width
-constexpr int kDialDiscR = 96;    // the dark disc inside
-constexpr int kDialTickOut = 92, kDialTickIn = 84, kDialNumberR = 70;
-constexpr int kSideR = 54, kSideRing = 9;
-constexpr int kFuelCx = 72, kBatteryCx = LCD_WIDTH - 72, kSideCy = 168;
+constexpr int kDialDiscR = 86;    // the dark disc inside
+constexpr int kDialTickOut = 82, kDialTickIn = 75, kDialNumberR = 62;
+constexpr int kSideR = 48, kSideRing = 9;
+constexpr int kFuelCx = 72, kBatteryCx = LCD_WIDTH - 72, kSideCy = 140;
+
+// Gear buttons: D N R, big enough to hit while driving
+constexpr int kGearX = 60, kGearY = 262, kGearW = 360, kGearH = 50, kGearGap = 12;
+constexpr int kGearBtnW = (kGearW - 2 * kGearGap) / 3;
+// Like the battery gauge, each button takes touches from a much bigger area
+// than it shows: the whole bottom strip of the screen, split into three where
+// the buttons meet. Resistive touch is least accurate near the edges, so a
+// press a little below, beside or between the buttons still counts.
+constexpr int kGearZoneY = 248;  // just below the gauges' labels
+// The R button on the Narrow Road page, bottom right, clear of the speed,
+// and the bigger area around it that takes touches
+constexpr int kNarrowRW = 64, kNarrowRH = 56;
+constexpr int kNarrowRZoneW = 110, kNarrowRZoneH = 96;
+
+// Rear view page: the car and its zone arcs on the left, the distance on the right
+constexpr int kRearTop = 40, kRearH = 210;
+constexpr int kRearSceneX = 8, kRearSceneW = 220;
+constexpr int kRearInfoX = 236, kRearInfoW = LCD_WIDTH - kRearInfoX - 8;
 
 // Battery page: the SOC ring on the left, tiles on the right
 constexpr int kBatPageCx = 118, kBatPageCy = 182, kBatPageR = 84, kBatPageRing = 12;
@@ -59,6 +78,8 @@ constexpr uint32_t kGhatZoneColour = 0x6d5bb8;  // the hairpin on the map
 constexpr uint32_t kGreen = 0x43d17a;
 constexpr uint32_t kAmber = 0xf2b84b;
 constexpr uint32_t kRed = 0xff5c63;
+constexpr uint32_t kSky = 0x38bdf8;     // rear view: caution
+constexpr uint32_t kOrange = 0xf97316;  // rear view: danger
 
 const Palette *pal = &kDark;
 bool lightMode = false;
@@ -140,6 +161,24 @@ enum { kTileSoh, kTileDod, kTileVolts, kTileAmps, kTilePower, kTileTime, kTileCo
 lv_obj_t *batteryPage, *batPageArc, *batPageValue, *batPageUnit, *batPageState, *batPageNote,
     *batPageLive;
 Tile tiles[kTileCount];
+
+// The gear the driver has touched: D at start-up
+enum Gear { kDrive, kNeutral, kReverse, kGearCount };
+Gear gear = kDrive;
+lv_obj_t *gearRow, *gearBtns[kGearCount], *gearKeys[kGearCount], *gearNames[kGearCount],
+    *narrowReverseBtn, *narrowReverseZone;
+
+// The Rear view page, while R is selected
+lv_obj_t *rearPage, *rearClock, *rearSensor, *rearScene, *rearValue, *rearUnit, *rearChip, *rearChipText,
+    *rearAdvice;
+struct RearState {
+  bool fresh = false;
+  float cm = -1;
+} rear;
+
+// Shows or hides the Rear view page, the gear buttons and the Narrow Road
+// page's R button to suit the page that's showing (below)
+void refreshOverlays();
 
 // The latest battery reading, kept for the Battery page
 struct BatteryState {
@@ -395,12 +434,14 @@ void drawMap(lv_event_t *e) {
   drawCar(ctx, mv.cx, mv.cy, ownDeg);
   if (own.alert.queuePosition) drawBadge(ctx, mv.cx + 20, mv.cy - 22, own.alert.queuePosition, kOwnColour);
 
-  // North and a scale bar, bottom right (the speed is bottom left)
-  drawArrow(ctx, area.x2 - 18, area.y2 - 40, 0, 6, pal->muted);
-  drawText(ctx, area.x2 - 30, area.y2 - 30, 24, "N", pal->muted, &lv_font_montserrat_12);
+  // North and a scale bar, bottom right (the speed is bottom left), just
+  // left of the R button
+  lv_coord_t right = area.x2 - kNarrowRW - kGap;
+  drawArrow(ctx, right - 18, area.y2 - 40, 0, 6, pal->muted);
+  drawText(ctx, right - 30, area.y2 - 30, 24, "N", pal->muted, &lv_font_montserrat_12);
   float barM = close ? 10 : ghat ? 25 : 50;
   lv_coord_t barPx = barM * mv.scale;
-  lv_coord_t barX2 = area.x2 - 40;
+  lv_coord_t barX2 = right - 40;
   drawLine(ctx, barX2 - barPx, area.y2 - 14, barX2, area.y2 - 14, pal->muted, 3);
   char barText[16];
   snprintf(barText, sizeof(barText), "%.0f m", barM);
@@ -758,13 +799,289 @@ void updatePage() {
     lastNarrowWantedMs = now;
   }
   bool want = narrowEverWanted && now - lastNarrowWantedMs < NARROW_PAGE_HOLD_MS;
-  if (want == narrowPage) return;
-  narrowPage = want;
-  if (narrowPage) {
-    lv_obj_add_flag(cluster, LV_OBJ_FLAG_HIDDEN);
-  } else {
-    lv_obj_clear_flag(cluster, LV_OBJ_FLAG_HIDDEN);
+  if (want != narrowPage) {
+    narrowPage = want;
+    if (narrowPage) {
+      lv_obj_add_flag(cluster, LV_OBJ_FLAG_HIDDEN);
+    } else {
+      lv_obj_clear_flag(cluster, LV_OBJ_FLAG_HIDDEN);
+    }
   }
+  refreshOverlays();
+}
+
+// ── Gear and the Rear view page ─────────────────────────────────────────────
+// Only touch a hidden flag when it changes: called every loop
+void setHidden(lv_obj_t *o, bool hidden) {
+  if (!o || lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN) == hidden) return;
+  if (hidden) {
+    lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+  } else {
+    lv_obj_clear_flag(o, LV_OBJ_FLAG_HIDDEN);
+  }
+}
+
+// What shows on top of the pages:
+//   R selected        the Rear view page, with the gear buttons
+//   Cluster page      the gear buttons (not over the Battery page)
+//   Narrow Road page  only the small R button, bottom right
+void refreshOverlays() {
+  bool reverse = gear == kReverse;
+  bool batteryOpen = batteryPage && !lv_obj_has_flag(batteryPage, LV_OBJ_FLAG_HIDDEN);
+  setHidden(rearPage, !reverse);
+  setHidden(gearRow, !(reverse || (!narrowPage && !batteryOpen)));
+  setHidden(narrowReverseZone, !(narrowPage && !reverse));
+}
+
+struct GearLook {
+  const char *key, *name;
+  uint32_t fill, ink;  // when selected
+};
+const GearLook kGearLook[kGearCount] = {
+    {"D", "Drive", kGreen, 0x0b2414},
+    {"N", "Neutral", 0xe8edf2, 0x0e141b},
+    {"R", "Reverse", kRed, 0xffffff},
+};
+
+void refreshGearButtons() {
+  for (int i = 0; i < kGearCount; i++) {
+    bool on = i == gear;
+    const GearLook &g = kGearLook[i];
+    lv_obj_set_style_bg_color(gearBtns[i], col(on ? g.fill : pal->surface), 0);
+    lv_obj_set_style_border_color(gearBtns[i], col(on ? g.fill : pal->border), 0);
+    setLabel(gearKeys[i], g.key, on ? g.ink : pal->text);
+    setLabel(gearNames[i], g.name, on ? g.ink : pal->muted);
+  }
+}
+
+void selectGear(Gear g) {
+  if (g == gear) return;
+  gear = g;
+  Serial.printf("[Gear] %s\n", kGearLook[g].name);
+  refreshGearButtons();
+  refreshOverlays();
+}
+
+void onGearPressed(lv_event_t *e) {
+  selectGear(static_cast<Gear>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e))));
+}
+
+void buildGearRow() {
+  // The strip along the bottom: the three buttons you see, and over them the
+  // three touch areas that share out the whole strip
+  gearRow = plainBox(screen);
+  lv_obj_set_pos(gearRow, 0, kGearZoneY);
+  lv_obj_set_size(gearRow, LCD_WIDTH, LCD_HEIGHT - kGearZoneY);
+  for (int i = 0; i < kGearCount; i++) {
+    lv_obj_t *b = plainBox(gearRow);
+    gearBtns[i] = b;
+    lv_obj_set_pos(b, kGearX + i * (kGearBtnW + kGearGap), kGearY - kGearZoneY);
+    lv_obj_set_size(b, kGearBtnW, kGearH);
+    lv_obj_clear_flag(b, LV_OBJ_FLAG_CLICKABLE);  // its touch area (below) takes the press
+    lv_obj_set_style_radius(b, 12, 0);
+    lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(b, 1, 0);
+    lv_obj_set_style_border_opa(b, LV_OPA_COVER, 0);
+    lv_obj_set_flex_flow(b, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(b, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(b, 8, 0);
+    gearKeys[i] = label(b, &lv_font_montserrat_28, kGearLook[i].key);
+    gearNames[i] = label(b, &lv_font_montserrat_12, kGearLook[i].name);
+  }
+  // Each touch area runs from the screen's edge, or from halfway across the
+  // gap between two buttons, to the next: together they cover the strip
+  for (int i = 0; i < kGearCount; i++) {
+    lv_coord_t x1 = i == 0 ? 0 : kGearX + i * (kGearBtnW + kGearGap) - kGearGap / 2;
+    lv_coord_t x2 = i == kGearCount - 1 ? LCD_WIDTH : kGearX + (i + 1) * (kGearBtnW + kGearGap) - kGearGap / 2;
+    lv_obj_t *zone = plainBox(gearRow);
+    lv_obj_set_pos(zone, x1, 0);
+    lv_obj_set_size(zone, x2 - x1, LCD_HEIGHT - kGearZoneY);
+    lv_obj_add_flag(zone, LV_OBJ_FLAG_CLICKABLE);
+    // Changes as soon as the finger lands, like the battery gauge and Back
+    lv_obj_add_event_cb(zone, onGearPressed, LV_EVENT_PRESSED, reinterpret_cast<void *>(static_cast<intptr_t>(i)));
+  }
+
+  // The Narrow Road page's R button, bottom right, in a bigger touch area
+  narrowReverseZone = plainBox(screen);
+  lv_obj_set_size(narrowReverseZone, kNarrowRZoneW, kNarrowRZoneH);
+  lv_obj_set_pos(narrowReverseZone, LCD_WIDTH - kNarrowRZoneW, LCD_HEIGHT - kNarrowRZoneH);
+  lv_obj_add_flag(narrowReverseZone, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_event_cb(narrowReverseZone, [](lv_event_t *) { selectGear(kReverse); }, LV_EVENT_PRESSED, nullptr);
+  narrowReverseBtn = plainBox(narrowReverseZone);
+  lv_obj_set_size(narrowReverseBtn, kNarrowRW, kNarrowRH);
+  lv_obj_set_pos(narrowReverseBtn, kNarrowRZoneW - kNarrowRW - kGap, kNarrowRZoneH - kNarrowRH - kGap);
+  lv_obj_clear_flag(narrowReverseBtn, LV_OBJ_FLAG_CLICKABLE);  // the area around it takes the press
+  lv_obj_set_style_radius(narrowReverseBtn, 12, 0);
+  lv_obj_set_style_bg_opa(narrowReverseBtn, LV_OPA_COVER, 0);
+  lv_obj_set_style_bg_color(narrowReverseBtn, col(pal->surface), 0);
+  lv_obj_set_style_border_width(narrowReverseBtn, 2, 0);
+  lv_obj_set_style_border_color(narrowReverseBtn, col(kRed), 0);
+  lv_obj_set_flex_flow(narrowReverseBtn, LV_FLEX_FLOW_COLUMN);
+  lv_obj_set_flex_align(narrowReverseBtn, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  lv_obj_t *rKey = label(narrowReverseBtn, &lv_font_montserrat_20, "R");
+  lv_obj_set_style_text_color(rKey, col(kRed), 0);
+  lv_obj_t *rName = label(narrowReverseBtn, &lv_font_montserrat_12, "Reverse");
+  lv_obj_set_style_text_color(rName, col(pal->muted), 0);
+
+  refreshGearButtons();
+}
+
+// Which zone a distance is in. nothing: no object in range.
+struct RearZone {
+  const char *name, *advice;
+  uint32_t colour, ink;
+};
+
+RearZone rearZone() {
+  if (!rear.fresh) return {"NO SIGNAL", "Rear sensor not found", pal->border, pal->text};
+  float cm = rear.cm;
+  if (cm < 0 || cm >= REAR_ZONE_CAUTION_CM) return {"SAFE", "Nothing close behind", kGreen, 0x0b2414};
+  if (cm >= REAR_ZONE_WARNING_CM) return {"CAUTION", "Keep reversing slowly", kSky, 0x06222f};
+  if (cm >= REAR_ZONE_DANGER_CM) return {"WARNING", "Slow down", kAmber, 0x1b1404};
+  if (cm >= REAR_ZONE_STOP_CM) return {"DANGER", "Very close", kOrange, 0x1f0d02};
+  return {"STOP", "Stop now", kRed, 0xffffff};
+}
+
+// The car seen from above, its rear at the bottom, and four arcs behind it.
+// The arcs light up from the outside in as the object gets closer: blue under
+// 150 cm, then amber, orange, and red under 30 cm.
+void drawRearScene(lv_event_t *e) {
+  lv_draw_ctx_t *ctx = lv_event_get_draw_ctx(e);
+  lv_area_t a;
+  lv_obj_get_coords(rearScene, &a);
+  lv_coord_t cx = (a.x1 + a.x2) / 2, top = a.y1 + 14;
+
+  drawRect(ctx, cx - 22, top, cx + 22, top + 80, pal->text, 12);           // body
+  drawRect(ctx, cx - 17, top + 14, cx + 17, top + 28, 0x1b2430, 3);         // windscreen
+  drawRect(ctx, cx - 17, top + 54, cx + 17, top + 64, 0x1b2430, 3);         // rear window
+  drawRect(ctx, cx - 19, top + 76, cx - 10, top + 80, kRed, 1);             // tail lights
+  drawRect(ctx, cx + 10, top + 76, cx + 19, top + 80, kRed, 1);
+
+  bool known = rear.fresh && rear.cm >= 0;
+  struct Band {
+    lv_coord_t r;
+    float within;
+    uint32_t colour;
+  };
+  const Band bands[] = {
+      {28, REAR_ZONE_STOP_CM, kRed},
+      {44, REAR_ZONE_DANGER_CM, kOrange},
+      {60, REAR_ZONE_WARNING_CM, kAmber},
+      {76, REAR_ZONE_CAUTION_CM, kSky},
+  };
+  lv_point_t centre = {cx, static_cast<lv_coord_t>(top + 84)};  // the rear bumper
+  for (const Band &b : bands) {
+    lv_draw_arc_dsc_t d;
+    lv_draw_arc_dsc_init(&d);
+    d.width = 10;
+    d.color = col(known && rear.cm < b.within ? b.colour : 0x232a33);
+    lv_draw_arc(ctx, &d, &centre, b.r, 22, 158);  // below the car, 0 degrees is to the right
+  }
+  drawText(ctx, a.x1, a.y2 - 24, a.x2 - a.x1, "Rear sensor", pal->muted, &lv_font_montserrat_12);
+}
+
+lv_obj_t *rearBox(lv_coord_t x, lv_coord_t w) {
+  lv_obj_t *b = plainBox(rearPage);
+  lv_obj_set_pos(b, x, kRearTop);
+  lv_obj_set_size(b, w, kRearH);
+  lv_obj_set_style_radius(b, 12, 0);
+  lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+  lv_obj_set_style_bg_color(b, col(pal->surface), 0);
+  lv_obj_set_style_border_width(b, 1, 0);
+  lv_obj_set_style_border_color(b, col(pal->border), 0);
+  return b;
+}
+
+void buildRearPage() {
+  rearPage = plainBox(screen);
+  lv_obj_set_pos(rearPage, 0, 0);
+  lv_obj_set_size(rearPage, LCD_WIDTH, LCD_HEIGHT);
+  lv_obj_set_style_bg_opa(rearPage, LV_OPA_COVER, 0);
+  lv_obj_set_style_bg_color(rearPage, col(pal->background), 0);
+  lv_obj_set_style_text_color(rearPage, col(pal->text), 0);
+  lv_obj_add_flag(rearPage, LV_OBJ_FLAG_CLICKABLE);  // touches stop here, not on the pages below
+  lv_obj_add_flag(rearPage, LV_OBJ_FLAG_HIDDEN);
+
+  // Top: a red REAR VIEW tag, the clock, the sensor's status
+  lv_obj_t *tag = plainBox(rearPage);
+  lv_obj_set_pos(tag, 10, 6);
+  lv_obj_set_size(tag, LV_SIZE_CONTENT, 24);
+  lv_obj_set_style_pad_hor(tag, 8, 0);
+  lv_obj_set_style_radius(tag, 6, 0);
+  lv_obj_set_style_bg_opa(tag, LV_OPA_COVER, 0);
+  lv_obj_set_style_bg_color(tag, col(kRed), 0);
+  lv_obj_t *tagText = label(tag, &lv_font_montserrat_12, "R   REAR VIEW");
+  lv_obj_set_style_text_color(tagText, col(0xffffff), 0);
+  lv_obj_align(tagText, LV_ALIGN_LEFT_MID, 0, 0);
+  rearClock = centredLabel(rearPage, &lv_font_montserrat_16, LCD_WIDTH / 2, 8, 80, "--:--");
+  rearSensor = label(rearPage, &lv_font_montserrat_12);
+  lv_obj_set_width(rearSensor, 170);
+  lv_obj_set_pos(rearSensor, LCD_WIDTH - 170 - 8, 11);
+  lv_obj_set_style_text_align(rearSensor, LV_TEXT_ALIGN_RIGHT, 0);
+
+  // Left: the car and its arcs
+  lv_obj_t *sceneBox = rearBox(kRearSceneX, kRearSceneW);
+  rearScene = plainBox(sceneBox);
+  lv_obj_set_size(rearScene, lv_pct(100), lv_pct(100));
+  lv_obj_add_event_cb(rearScene, drawRearScene, LV_EVENT_DRAW_MAIN, nullptr);
+
+  // Right: the distance, the zone, what to do
+  lv_obj_t *info = rearBox(kRearInfoX, kRearInfoW);
+  lv_obj_t *infoTitle = label(info, &lv_font_montserrat_12, "DISTANCE BEHIND");
+  lv_obj_set_pos(infoTitle, 16, 14);
+  lv_obj_set_style_text_color(infoTitle, col(pal->muted), 0);
+  lv_obj_set_style_text_letter_space(infoTitle, 1, 0);
+  rearValue = label(info, &lv_font_montserrat_48, "--");
+  lv_obj_set_pos(rearValue, 16, 34);
+  rearUnit = label(info, &lv_font_montserrat_16, "cm");
+  lv_obj_set_style_text_color(rearUnit, col(pal->muted), 0);
+  lv_obj_align_to(rearUnit, rearValue, LV_ALIGN_OUT_RIGHT_BOTTOM, 6, -8);
+  rearChip = plainBox(info);
+  lv_obj_set_pos(rearChip, 16, 104);
+  lv_obj_set_size(rearChip, LV_SIZE_CONTENT, 28);
+  lv_obj_set_style_pad_hor(rearChip, 10, 0);
+  lv_obj_set_style_radius(rearChip, 6, 0);
+  lv_obj_set_style_bg_opa(rearChip, LV_OPA_COVER, 0);
+  rearChipText = label(rearChip, &lv_font_montserrat_16, "");
+  lv_obj_align(rearChipText, LV_ALIGN_LEFT_MID, 0, 0);
+  rearAdvice = label(info, &lv_font_montserrat_16, "");
+  lv_obj_set_pos(rearAdvice, 16, 146);
+  lv_obj_set_width(rearAdvice, kRearInfoW - 32);
+  lv_label_set_long_mode(rearAdvice, LV_LABEL_LONG_WRAP);
+}
+
+bool rearArcsLit[4] = {false, false, false, false};
+
+void refreshRearPage() {
+  if (!rearPage) return;
+  RearZone z = rearZone();
+  char value[8] = "--";
+  if (rear.fresh) {
+    if (rear.cm < 0 || rear.cm >= REAR_ZONE_CAUTION_CM) {
+      snprintf(value, sizeof(value), "%d+", REAR_ZONE_CAUTION_CM);
+    } else {
+      snprintf(value, sizeof(value), "%d", static_cast<int>(lroundf(rear.cm)));
+    }
+  }
+  setLabel(rearValue, value, pal->text);
+  lv_obj_align_to(rearUnit, rearValue, LV_ALIGN_OUT_RIGHT_BOTTOM, 6, -8);
+  setLabel(rearChipText, z.name, z.ink);
+  if (lv_obj_get_style_bg_color(rearChip, 0).full != col(z.colour).full) {
+    lv_obj_set_style_bg_color(rearChip, col(z.colour), 0);
+  }
+  setLabel(rearAdvice, z.advice, rear.fresh ? pal->text : kAmber);
+  setLabel(rearSensor, rear.fresh ? "Sensor live" : "Sensor not found", rear.fresh ? kGreen : kAmber);
+
+  // Redraw the arcs only when one of them changes
+  bool known = rear.fresh && rear.cm >= 0;
+  const float within[4] = {REAR_ZONE_STOP_CM, REAR_ZONE_DANGER_CM, REAR_ZONE_WARNING_CM, REAR_ZONE_CAUTION_CM};
+  bool changed = false;
+  for (int i = 0; i < 4; i++) {
+    bool lit = known && rear.cm < within[i];
+    if (lit != rearArcsLit[i]) changed = true;
+    rearArcsLit[i] = lit;
+  }
+  if (changed) lv_obj_invalidate(rearScene);
 }
 
 void refreshPanel() {
@@ -1381,6 +1698,11 @@ void uiBegin() {
 
   buildBatteryPage();
 
+  // Over every page: the Rear view page, then the gear buttons on top of it
+  buildRearPage();
+  buildGearRow();
+  refreshOverlays();
+
   applyTheme();
   refreshPanel();
   uiShowFuel(false, false, false, -1, -1, false);
@@ -1388,6 +1710,7 @@ void uiBegin() {
   refreshCard();
   refreshStatus();
   refreshSpeed();
+  refreshRearPage();
 }
 
 void uiShowFleet(const Fleet &f) {
@@ -1509,9 +1832,22 @@ void uiOpenBatteryDetails() {
   batteryPageOpenedMs = millis();
   refreshBatteryPage();
   lv_obj_clear_flag(batteryPage, LV_OBJ_FLAG_HIDDEN);
+  refreshOverlays();  // the gear buttons step aside for the Battery page
 }
 
-void uiCloseBatteryDetails() { lv_obj_add_flag(batteryPage, LV_OBJ_FLAG_HIDDEN); }
+void uiCloseBatteryDetails() {
+  lv_obj_add_flag(batteryPage, LV_OBJ_FLAG_HIDDEN);
+  refreshOverlays();
+}
+
+void uiShowRear(bool fresh, float cm) {
+  // Small changes in the distance don't redraw the screen
+  bool changed = fresh != rear.fresh || (fresh && fabsf(cm - rear.cm) >= 0.5f);
+  if (!changed) return;
+  rear.fresh = fresh;
+  rear.cm = cm;
+  refreshRearPage();
+}
 
 void uiTick() {
   uint32_t now = millis();
@@ -1531,6 +1867,7 @@ void uiTick() {
       snprintf(text, sizeof(text), "%02d:%02d", t.tm_hour, t.tm_min);
       setLabel(clockLabel, text, pal->text);
       setLabel(clusterClock, text, pal->text);
+      setLabel(rearClock, text, pal->text);
     }
   }
 

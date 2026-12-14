@@ -35,6 +35,7 @@ AnalogInput acsVcc;   // the ACS712's 5 V supply, a third
 BatteryModel battery;
 FuelCurve curve;
 CurrentCalibration currentCal;
+CurrentCalibration activeCal;  // currentCal as used now (its zero follows the worked-out supply)
 WiFiUDP udp;
 BleLink ble;
 Preferences prefs;
@@ -50,6 +51,19 @@ float batteryMa = 0;      // from the ACS712; 0 without it
 float supplyMv = 5000;    // the ACS712's supply
 bool supplyMeasured = false;
 bool currentOk = false;   // the ACS712 answers sensibly
+bool zeroSaved = false;   // its 0 A point was measured (zero command, or with no battery)
+float zeroOutMv = 0;      // ACS712 OUT at 0 A, in mV: also shows its supply (twice this)
+float rawMa = 0;          // the ACS712's reading before checking it can be trusted
+float outMv = 0;          // ACS712 OUT at the pin, steadied
+// The last few OUT readings: the middle one is used, so a single noisy
+// reading can't swing the current (and SOC) about
+constexpr int kOutKeep = 5;
+float outReadings[kOutKeep];
+int outCount = 0, outNext = 0;
+uint32_t noBatteryMs = 0;      // how long no battery has been connected
+uint32_t lastAutoZeroSaveMs = 0;
+uint32_t negativeMs = 0;       // how long the current has read as charging
+bool negativeHinted = false;
 bool learntPending = false;
 uint32_t lastSaveMs = 0;
 uint32_t lastBatteryMs = 0;
@@ -72,7 +86,9 @@ void loadSettings() {
   for (int i = 0; i < FuelCurve::kPoints; i++) curve.mv[i] = prefs.getFloat(kPointKeys[i], -1);
   curve.litres = prefs.getFloat("litres", 0);
   vTrim = prefs.getFloat("vtrim", 1.0f);
+  zeroSaved = prefs.isKey("izero");
   currentCal.zeroRatio = prefs.getFloat("izero", 0.5f);
+  zeroOutMv = prefs.getFloat("izmv", 0);
   currentCal.trim = prefs.getFloat("itrim", 1.0f);
   currentCal.direction = prefs.getFloat("idir", 1.0f) < 0 ? -1.0f : 1.0f;
   int cells = prefs.getInt("cells", BATTERY_CELLS);
@@ -141,11 +157,66 @@ void updateBattery() {
 
   batteryVolts = vsense.ok() ? batteryVoltsFromPin(vsense.millivolts(), VSENSE_RATIO, vTrim) : 0;
 
-  supplyMv = acsSupplyMv(acsVcc.ok() ? acsVcc.millivolts() : 0, ACS_VCC_RATIO, &supplyMeasured);
-  currentOk = acsOut.ok() && acsLooksConnected(acsOut.millivolts(), ACS_OUT_RATIO, supplyMv);
-  batteryMa = currentOk ? acsMilliamps(acsOut.millivolts(), ACS_OUT_RATIO, supplyMv, ACS_MV_PER_AMP,
-                                       currentCal, ACS_DEADBAND_MA)
-                        : 0;
+  supplyMv = acsSupplyMv(ACS_VCC_PIN >= 0 && acsVcc.ok() ? acsVcc.millivolts() : 0, ACS_VCC_RATIO,
+                         &supplyMeasured);
+  if (acsOut.ok()) {
+    outReadings[outNext] = acsOut.millivolts();
+    outNext = (outNext + 1) % kOutKeep;
+    if (outCount < kOutKeep) outCount++;
+    outMv = medianOf(outReadings, outCount);
+  }
+  // Supply not measured: the 0 A reading shows it (the ACS712 gives half its
+  // supply at 0 A), so the amps-per-millivolt stays right on USB (4.7 V) too
+  activeCal = currentCal;
+  if (!supplyMeasured && zeroOutMv > 0) {
+    supplyMv = acsSupplyFromZero(zeroOutMv);
+    activeCal.zeroRatio = zeroOutMv / supplyMv;
+  }
+  bool answers = acsOut.ok() && acsLooksConnected(outMv, ACS_OUT_RATIO, supplyMv);
+  rawMa = answers ? acsMilliamps(outMv, ACS_OUT_RATIO, supplyMv, ACS_MV_PER_AMP, activeCal, ACS_DEADBAND_MA)
+                  : 0;
+
+  // No battery connected: nothing can flow through the ACS712, so whatever
+  // it reads now is its 0 A point. Learnt after 3 seconds, and saved.
+  if (batteryVolts < 1.0f && answers) {
+    noBatteryMs += dt;
+    if (noBatteryMs >= 3000) {
+      float ratio = acsZeroRatio(outMv, ACS_OUT_RATIO, supplyMv);
+      if (ratio > 0.4f && ratio < 0.6f) {
+        float out = outMv / ACS_OUT_RATIO;
+        currentCal.zeroRatio = zeroSaved ? currentCal.zeroRatio * 0.9f + ratio * 0.1f : ratio;
+        zeroOutMv = zeroSaved && zeroOutMv > 0 ? zeroOutMv * 0.9f + out * 0.1f : out;
+        if (!zeroSaved || now - lastAutoZeroSaveMs > 60000) {
+          prefs.putFloat("izero", currentCal.zeroRatio);
+          prefs.putFloat("izmv", zeroOutMv);
+          if (!zeroSaved) Serial.println("[Current] No battery connected: the ACS712's 0 A point is set");
+          zeroSaved = true;
+          lastAutoZeroSaveMs = now;
+        }
+      }
+    }
+  } else {
+    noBatteryMs = 0;
+  }
+
+  // The current only counts once the 0 A point is known: measured, or
+  // the supply measured so half of it is close enough. Until then SOC comes
+  // from the voltage alone, so a wrong current can't push it up or down.
+  currentOk = answers && (zeroSaved || supplyMeasured);
+  batteryMa = currentOk ? rawMa : 0;
+
+  // Charging for a while? Fine if a charger is connected; if not, say how to fix it
+  if (currentOk && batteryMa < -100) {
+    negativeMs += dt;
+    if (negativeMs > 10000 && !negativeHinted) {
+      negativeHinted = true;
+      Serial.println("[Current] It reads as charging (negative). If no charger is connected:");
+      Serial.println("          - type zero with no current flowing (battery off IP+ / IP-), or");
+      Serial.println("          - type iflip if the battery's wire goes through the ACS712 backwards");
+    }
+  } else {
+    negativeMs = 0;
+  }
 
   // Below a volt there's no battery connected: don't invent a charge
   if (batteryVolts > 1.0f) battery.update(batteryVolts, batteryMa, dt);
@@ -254,13 +325,21 @@ void printReadings(const char *tag) {
   }
 
   if (currentOk) {
-    Serial.printf(" | current: %.0f mA, %.2f W", batteryMa, batteryVolts * batteryMa / 1000.0f);
+    Serial.printf(" | current: %.0f mA%s, %.2f W", batteryMa, batteryMa < 0 ? " (charging)" : "",
+                  batteryVolts * batteryMa / 1000.0f);
     float m = batteryPresent() ? battery.minutesLeft(batteryMa) : -1;
     if (m >= 0) Serial.printf(", %.0f min left", m);
+  } else if (acsOut.ok() && acsLooksConnected(outMv, ACS_OUT_RATIO, supplyMv)) {
+    Serial.printf(" | current: not zeroed yet (reads %.0f mA): type zero with no current flowing", rawMa);
   } else {
     Serial.print(" | current: ACS712 missing");
   }
-  Serial.printf(" | 5V rail %.2f V%s", supplyMv / 1000.0f, supplyMeasured ? "" : " (not measured)");
+  if (strcmp(tag, "Watch") == 0) {
+    // What the ACS712 gives, against its 0 A point: shows a zero that's off
+    Serial.printf(" | OUT %.0f mV, 0 A at %.0f mV", outMv / ACS_OUT_RATIO, activeCal.zeroRatio * supplyMv);
+  }
+  Serial.printf(" | 5V rail %.2f V%s", supplyMv / 1000.0f,
+                supplyMeasured ? "" : zeroOutMv > 0 ? " (from the 0 A reading)" : " (taken as 5.0)");
 
   if (strcmp(tag, "Status") == 0) {
     Serial.printf(" | Wi-Fi: %s", WiFi.status() == WL_CONNECTED ? "connected" : "not connected");
@@ -282,6 +361,7 @@ void printHelp() {
   Serial.println("    vcal 12.43  the battery measures 12.43 V on a multimeter: correct the voltage sensor");
   Serial.println("  Current (ACS712)");
   Serial.println("    zero        no current is flowing through the ACS712 now: remember its zero");
+  Serial.println("                (also set by itself when the battery is unplugged for 3 seconds)");
   Serial.println("    ical 0.50   a multimeter in series shows 0.50 A: correct the ACS712");
   Serial.println("    iflip       discharging shows as negative: swap the direction");
   Serial.println("  Health");
@@ -339,12 +419,12 @@ void calibrateVoltage(const String &arg) {
 }
 
 void zeroCurrent() {
-  if (!acsOut.ok() || !acsLooksConnected(acsOut.millivolts(), ACS_OUT_RATIO, supplyMv)) {
+  if (!acsOut.ok() || !acsLooksConnected(outMv, ACS_OUT_RATIO, supplyMv)) {
     Serial.println("[Current] The ACS712 doesn't answer: check its VCC (5V rail), GND and the");
     Serial.println("          two 10k resistors on OUT, then try again");
     return;
   }
-  float ratio = acsZeroRatio(acsOut.millivolts(), ACS_OUT_RATIO, supplyMv);
+  float ratio = acsZeroRatio(outMv, ACS_OUT_RATIO, supplyMv);
   if (ratio < 0.4f || ratio > 0.6f) {
     Serial.printf("[Current] OUT is %.0f%% of its supply, not about 50%%: is current flowing?\n", ratio * 100);
     Serial.println("          Disconnect the battery from IP+ / IP-, then type zero again");
@@ -352,11 +432,17 @@ void zeroCurrent() {
   }
   currentCal.zeroRatio = ratio;
   prefs.putFloat("izero", ratio);
+  zeroOutMv = outMv / ACS_OUT_RATIO;
+  prefs.putFloat("izmv", zeroOutMv);
+  zeroSaved = true;
+  negativeHinted = false;
   Serial.printf("[Current] Saved: 0 A is %.4f of the supply (%.2f V on the 5V rail)\n", ratio,
                 supplyMv / 1000.0f);
   if (!supplyMeasured) {
-    Serial.println("[Current] The 5V rail isn't measured (check the 20k/10k divider on VP), so the");
-    Serial.println("          zero moves if the supply changes between USB and the buck converter");
+    Serial.printf("[Current] The ACS712's supply is %.2f V (twice its 0 A reading).\n",
+                  acsSupplyFromZero(zeroOutMv) / 1000.0f);
+    Serial.println("          Power the ESP32 the same way it will run (USB or the buck converter):");
+    Serial.println("          switching between them moves the zero, so type zero again after");
   }
 }
 
@@ -483,6 +569,8 @@ void runCommand(String cmd) {
     curve = FuelCurve();
     vTrim = 1.0f;
     currentCal = CurrentCalibration();
+    zeroSaved = false;
+    zeroOutMv = 0;
     battery.configure(BATTERY_CELLS, BATTERY_MAH);
     battery.forgetLearnt();
     Serial.println("[Settings] Cleared");
@@ -522,7 +610,11 @@ void setup() {
   water.begin(WATER_SIGNAL_PIN, WATER_POWER_PIN);
   vsense.begin(VSENSE_PIN, 250, 16);
   acsOut.begin(ACS_OUT_PIN, 100, 64);  // the ACS712 is noisy: average more, more often
-  acsVcc.begin(ACS_VCC_PIN, 500, 16);
+  if (ACS_VCC_PIN >= 0) acsVcc.begin(ACS_VCC_PIN, 500, 16);
+  if (!zeroSaved && ACS_VCC_PIN < 0) {
+    Serial.println("[Current] The ACS712's 0 A point isn't set yet: type zero with no current flowing,");
+    Serial.println("          or unplug the battery for 3 seconds. Until then SOC uses the voltage only");
+  }
 
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
@@ -540,7 +632,7 @@ void loop() {
   water.update();
   vsense.update();
   acsOut.update();
-  acsVcc.update();
+  if (ACS_VCC_PIN >= 0) acsVcc.update();
   updateBattery();
 
   bool wifiUp = WiFi.status() == WL_CONNECTED;

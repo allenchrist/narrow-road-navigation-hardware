@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rear-View Sensor - Build and Upload Guide</title>
+<style>
+  :root { --bg:#ffffff; --fg:#1d1d1f; --muted:#5f6368; --line:#dadce0; --card:#f6f7f9; --accent:#1a73e8; --ok:#188038; --warn:#b06000; --bad:#c5221f; --code:#f1f3f4; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#16181c; --fg:#e8eaed; --muted:#9aa0a6; --line:#3c4043; --card:#1f2227; --accent:#8ab4f8; --ok:#81c995; --warn:#fdd663; --bad:#f28b82; --code:#25282d; } }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.65 "Segoe UI", Arial, sans-serif; }
+  main { max-width:860px; margin:0 auto; padding:32px 20px 64px; }
+  h1 { font-size:30px; margin:0 0 4px; }
+  h2 { font-size:21px; margin:40px 0 10px; padding-bottom:6px; border-bottom:1px solid var(--line); }
+  h3 { font-size:17px; margin:22px 0 6px; }
+  p.lead { color:var(--muted); margin-top:0; }
+  nav { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 18px; margin:20px 0; }
+  nav ol { margin:6px 0; padding-left:20px; columns:2; }
+  a { color:var(--accent); }
+  table { width:100%; border-collapse:collapse; margin:10px 0 16px; font-size:15px; }
+  th, td { border:1px solid var(--line); padding:8px 10px; text-align:left; vertical-align:top; }
+  th { background:var(--card); font-weight:600; }
+  code, pre { font-family:Consolas, "Courier New", monospace; background:var(--code); border-radius:5px; }
+  code { padding:1px 5px; font-size:14px; }
+  pre { padding:12px 14px; overflow-x:auto; font-size:14px; line-height:1.5; }
+  .note { border-left:4px solid var(--accent); background:var(--card); padding:10px 14px; margin:14px 0; border-radius:0 8px 8px 0; }
+  .warn { border-left-color:var(--bad); }
+  .ok { border-left-color:var(--ok); }
+  .wire { display:inline-block; width:12px; height:12px; border-radius:3px; margin-right:6px; vertical-align:-1px; border:1px solid rgba(0,0,0,.25); }
+  .z-safe { color:var(--ok); font-weight:600; } .z-caution { color:var(--accent); font-weight:600; }
+  .z-warn { color:var(--warn); font-weight:600; } .z-bad { color:var(--bad); font-weight:600; }
+  ol.steps li { margin-bottom:8px; }
+  svg text { font-family:"Segoe UI", Arial, sans-serif; }
+  .wiring { margin:12px 0 4px; }
+  .wiring svg { display:block; max-width:900px; margin:0 auto; }
+  .wiring svg text { font-family:Consolas, "Courier New", monospace; }
+  p.caption { color:var(--muted); font-size:14px; margin-top:4px; }
+  .diagram { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px; margin:12px 0; }
+  footer { color:var(--muted); font-size:14px; margin-top:48px; border-top:1px solid var(--line); padding-top:12px; }
+</style>
+</head>
+<body>
+<main>
+
+<h1>Rear-View Sensor</h1>
+<p class="lead">A reverse parking sensor built with an ESP32 and an HC-SR04 ultrasonic sensor. It measures the distance to whatever is behind the car and shows the distance and a warning zone on the laptop.</p>
+
+<nav>
+<strong>Contents</strong>
+<ol>
+  <li><a href="#overview">Overview</a></li>
+  <li><a href="#parts">Components</a></li>
+  <li><a href="#how">How it works</a></li>
+  <li><a href="#diagram">Block diagram</a></li>
+  <li><a href="#wiring">Wiring, pin by pin</a></li>
+  <li><a href="#upload">Uploading the code</a></li>
+  <li><a href="#run">Running and testing</a></li>
+  <li><a href="#zones">Warning zones</a></li>
+  <li><a href="#display">Showing the distance on the Display Unit</a></li>
+  <li><a href="#trouble">Troubleshooting</a></li>
+  <li><a href="#change">Changing the settings</a></li>
+  <li><a href="#limits">Limitations</a></li>
+  <li><a href="#files">Files in this folder</a></li>
+</ol>
+</nav>
+
+<h2 id="overview">1. Overview</h2>
+<p>When a driver reverses, low objects behind the car such as a wall, a pillar, a bike or a child cannot be seen. This sensor sits at the rear of the vehicle and warns the driver as the gap gets smaller, from <span class="z-safe">SAFE</span> to <span class="z-bad">STOP</span>.</p>
+<p>The distance is also sent over Wi-Fi to the <strong>Display Unit</strong>. When the driver touches <strong>R</strong> (Reverse) on the screen, the Rear view page opens and shows the distance, the warning zone and arcs that light up as the gap closes. See <a href="#display">Showing the distance on the Display Unit</a>.</p>
+<p>The ESP32 on this board cannot be programmed through its own USB port, so the program is uploaded through the red USB-to-serial adapter. The same adapter also powers the circuit and carries the readings back to the laptop.</p>
+
+<h2 id="parts">2. Components</h2>
+<table>
+  <tr><th>Component</th><th>Purpose</th></tr>
+  <tr><td>ESP32 development board</td><td>The brain: triggers the sensor, calculates the distance and decides the zone</td></tr>
+  <tr><td>HC-SR04 ultrasonic sensor</td><td>Measures distance from 2 cm to about 4 m using sound</td></tr>
+  <tr><td>Red USB-to-serial adapter (FT232RL, HW-417B)</td><td>Uploads the program, powers the circuit and sends readings to the laptop</td></tr>
+  <tr><td>Mini-USB cable</td><td>Connects the red adapter to the laptop</td></tr>
+  <tr><td>Breadboard and jumper wires</td><td>Connections, with the side rails used for 5V and GND</td></tr>
+  <tr><td>1 kΩ and 2 kΩ resistors</td><td>Reduce the sensor's 5 V Echo signal to a safe 3.3 V for the ESP32</td></tr>
+  <tr><td>Laptop with VS Code and PlatformIO</td><td>Builds and uploads the program and shows the readings</td></tr>
+</table>
+<div class="note">If you do not have a 2 kΩ resistor, two 1 kΩ resistors in series make 2 kΩ.</div>
+
+<h2 id="how">3. How it works</h2>
+<ol class="steps">
+  <li>The ESP32 sends a 10 µs pulse to the sensor's <code>Trig</code> pin.</li>
+  <li>The sensor sends out eight bursts of 40 kHz sound, which people cannot hear.</li>
+  <li>The sound hits an object and bounces back to the sensor.</li>
+  <li>The sensor holds its <code>Echo</code> pin high for as long as the sound took to return.</li>
+  <li>The ESP32 measures that time and calculates:<br>
+      <code>distance (cm) = time (µs) × 0.0343 ÷ 2</code><br>
+      0.0343 cm/µs is the speed of sound, and the result is divided by 2 because the sound travels there and back.</li>
+  <li>It takes three readings and keeps the middle one, so a single wrong reading is ignored.</li>
+  <li>It decides the warning zone and prints it on the Serial Monitor, about 5 times a second.</li>
+</ol>
+
+<h2 id="diagram">4. Block diagram</h2>
+<div class="diagram">
+<svg viewBox="0 0 680 210" width="100%" role="img" aria-label="Laptop to red adapter to ESP32 to HC-SR04">
+  <defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#5f6368" stroke-width="1.5"/></marker></defs>
+  <g font-size="14" text-anchor="middle">
+    <rect x="20" y="30" width="130" height="60" rx="8" fill="#e8eaed" stroke="#5f6368"/>
+    <text x="85" y="56" font-weight="600" fill="#202124">Laptop</text><text x="85" y="76" font-size="12" fill="#3c4043">VS Code</text>
+    <rect x="190" y="30" width="130" height="60" rx="8" fill="#fce8e6" stroke="#c5221f"/>
+    <text x="255" y="56" font-weight="600" fill="#a50e0e">Red adapter</text><text x="255" y="76" font-size="12" fill="#a50e0e">USB to serial</text>
+    <rect x="360" y="30" width="130" height="60" rx="8" fill="#e8f0fe" stroke="#1a73e8"/>
+    <text x="425" y="56" font-weight="600" fill="#174ea6">ESP32</text><text x="425" y="76" font-size="12" fill="#174ea6">Calculates</text>
+    <rect x="530" y="30" width="130" height="60" rx="8" fill="#e6f4ea" stroke="#188038"/>
+    <text x="595" y="56" font-weight="600" fill="#0d652d">HC-SR04</text><text x="595" y="76" font-size="12" fill="#0d652d">Measures</text>
+  </g>
+  <g stroke="#5f6368" stroke-width="1.5">
+    <line x1="152" y1="60" x2="188" y2="60" marker-start="url(#a)" marker-end="url(#a)"/>
+    <line x1="322" y1="60" x2="358" y2="60" marker-start="url(#a)" marker-end="url(#a)"/>
+    <line x1="492" y1="60" x2="528" y2="60" marker-start="url(#a)" marker-end="url(#a)"/>
+  </g>
+  <g font-size="12" text-anchor="middle" fill="#5f6368">
+    <text x="170" y="120">Mini-USB cable</text>
+    <text x="340" y="120">TX, RX, 5V, GND</text>
+    <text x="510" y="120">Trig, Echo, 5V, GND</text>
+    <text x="510" y="138">(Echo through 1k + 2k)</text>
+    <text x="340" y="180">Readings travel back the same way and appear on the laptop's Serial Monitor</text>
+  </g>
+</svg>
+</div>
+
+<h2 id="wiring">5. Wiring, pin by pin</h2>
+<div class="note warn"><strong>Before wiring:</strong> unplug the USB cable. Move the yellow jumper on the red adapter to <strong>3.3V</strong>. The ESP32's pins are 3.3 V only, and 5 V signals can damage them.</div>
+
+<h3>Wiring diagram</h3>
+<div class="wiring">
+<svg viewBox="0 0 900 860" width="100%" role="img" aria-label="Wiring of the ESP32, the red USB adapter and the HC-SR04 sensor">
+<rect x="0" y="0" width="900" height="860" rx="12" fill="#1c201e"/>
+<rect x="40" y="40" width="270" height="710" rx="12" fill="#22402f"/>
+<rect x="115" y="70" width="120" height="70" rx="4" fill="#8f9a94"/>
+<text x="175" y="100" text-anchor="middle" font-size="14" fill="#1c201e" font-weight="600">ESP32</text>
+<text x="175" y="120" text-anchor="middle" font-size="11" fill="#1c201e" font-family="Consolas,monospace">DEVKIT 38-pin</text>
+<rect x="145" y="750" width="60" height="22" rx="3" fill="#b9bdbb"/><text x="175" y="792" text-anchor="middle" font-size="12" fill="#9aa0a6">USB (not used)</text>
+<circle cx="82" cy="170" r="4.5" fill="#5d6b63"/>
+<text x="94" y="174" font-size="12" font-family="Consolas,monospace" fill="#7f8c85" font-weight="400">3V3</text>
+<circle cx="82" cy="200" r="4.5" fill="#5d6b63"/>
+<text x="94" y="204" font-size="12" font-family="Consolas,monospace" fill="#7f8c85" font-weight="400">EN</text>
+<circle cx="82" cy="230" r="4.5" fill="#5d6b63"/>
+<text x="94" y="234" font-size="12" font-family="Consolas,monospace" fill="#7f8c85" font-weight="400">SP</text>
+<circle cx="82" cy="260" r="4.5" fill="#5d6b63"/>
+<text x="94" y="264" font-size="12" font-family="Consolas,monospace" fill="#7f8c85" font-weight="400">SN</text>
+<circle cx="82" cy="290" r="4.5" fill="#5d6b63"/>
+<text x="94" y="294" font-size="12" font-family="Consolas,monospace" fill="#7f8c85" font-weight="400">G34</text>
+<circle cx="82" cy="320" r="4.5" fill="#5d6b63"/>
+<text x="94" y="324" font-size="12" font-family="Consolas,monospace" fill="#7f8c85" font-weight="400">G35</text>
+<circle cx="82" cy="350" r="4.5" fill="#5d6b63"/>
+<text x="94" y="354" font-size="12" font-family="Consolas,monospace" fill="#7f8c85" font-weight="400">G32</text>
+<circle cx="82" cy="380" r="4.5" fill="#5d6b63"/>
+<text x="94" y="384" font-size="12" font-family="Consolas,monospace" fill="#7f8c85" font-weight="400">G33</text>
+<circle cx="82" cy="410" r="4.5" fill="#5d6b63"/>
+<text x="94" y="414" font-size="12" font-family="Consolas,monospace" fill="#7f8c85" font-weight="400">G25</text>
+<circle cx="82" cy="440" r="4.5" fill="#5d6b63"/>
+<text x="94" y="444" font-size="12" font-family="Consolas,monospace" fill="#7f8c85" font-weight="400">G26</text>
+<circle cx="82" cy="470" r="4.5" fill="#5d6b63"/>
+<text x="94" y="474" font-size="12" font-family="Consolas,monospace" fill="#7f8c85" font-weight="400">G27</text>
+<circle cx="82" cy="500" r="4.5" fill="#5d6b63"/>
+<text x="94" y="504" font-size="12" font-family="Consolas,monospace" fill="#7f8c85" font-weight="400">G14</text>
+<circle cx="82" cy="530" r="4.5" fill="#5d6b63"/>
+<text x="94" y="534" font-size="12" font-family="Consolas,monospace" fill="#7f8c85" font-weight="400">G12</text>
+<circle cx="82" cy="560" r="4.5" fill="#5d6b63"/>
+<text x="94" y="564" font-size="12" font-family="Consolas,monospace" fill="#7f8c85" font-weight="400">GND</text>
+<circle cx="82" cy="590" r="4.5" fill="#5d6b63"/>
+<text x="94" y="594" font-size="12" font-family="Consolas,monospace" fill="#7f8c85" font-weight="400">G13</text>
+<circle cx="82" cy="620" r="4.5" fill="#5d6b63"/>
+<text x="94" y="624" font-size="12" font-family="Consolas,monospace" fill="#7f8c85" font-weight="400">SD2</text>
+<circle cx="82" cy="650" r="4.5" fill="#5d6b63"/>
+<text x="94" y="654" font-size="12" font-family="Consolas,monospace" fill="#7f8c85" font-weight="400">SD3</text>
+<circle cx="82" cy="680" r="4.5" fill="#5d6b63"/>
+<text x="94" y="684" font-size="12" font-family="Consolas,monospace" fill="#7f8c85" font-weight="400">CMD</text>
+<circle cx="82" cy="710" r="4.5" fill="#f2f2f2"/>
+<text x="94" y="714" font-size="12" font-family="Consolas,monospace" fill="#ffffff" font-weight="700">V5</text>
+<circle cx="288" cy="170" r="4.5" fill="#f2f2f2"/>
+<text x="276" y="174" text-anchor="end" font-size="12" font-family="Consolas,monospace" fill="#ffffff" font-weight="700">GND</text>
+<circle cx="288" cy="200" r="4.5" fill="#5d6b63"/>
+<text x="276" y="204" text-anchor="end" font-size="12" font-family="Consolas,monospace" fill="#7f8c85" font-weight="400">G23</text>
+<circle cx="288" cy="230" r="4.5" fill="#5d6b63"/>
+<text x="276" y="234" text-anchor="end" font-size="12" font-family="Consolas,monospace" fill="#7f8c85" font-weight="400">G22</text>
+<circle cx="288" cy="260" r="4.5" fill="#f2f2f2"/>
+<text x="276" y="264" text-anchor="end" font-size="12" font-family="Consolas,monospace" fill="#ffffff" font-weight="700">TXD</text>
+<circle cx="288" cy="290" r="4.5" fill="#f2f2f2"/>
+<text x="276" y="294" text-anchor="end" font-size="12" font-family="Consolas,monospace" fill="#ffffff" font-weight="700">RXD</text>
+<circle cx="288" cy="320" r="4.5" fill="#5d6b63"/>
+<text x="276" y="324" text-anchor="end" font-size="12" font-family="Consolas,monospace" fill="#7f8c85" font-weight="400">G21</text>
+<circle cx="288" cy="350" r="4.5" fill="#5d6b63"/>
+<text x="276" y="354" text-anchor="end" font-size="12" font-family="Consolas,monospace" fill="#7f8c85" font-weight="400">GND</text>
+<circle cx="288" cy="380" r="4.5" fill="#f2f2f2"/>
+<text x="276" y="384" text-anchor="end" font-size="12" font-family="Consolas,monospace" fill="#ffffff" font-weight="700">G19</text>
+<circle cx="288" cy="410" r="4.5" fill="#f2f2f2"/>
+<text x="276" y="414" text-anchor="end" font-size="12" font-family="Consolas,monospace" fill="#ffffff" font-weight="700">G18</text>
+<circle cx="288" cy="440" r="4.5" fill="#5d6b63"/>
+<text x="276" y="444" text-anchor="end" font-size="12" font-family="Consolas,monospace" fill="#7f8c85" font-weight="400">G5</text>
+<circle cx="288" cy="470" r="4.5" fill="#5d6b63"/>
+<text x="276" y="474" text-anchor="end" font-size="12" font-family="Consolas,monospace" fill="#7f8c85" font-weight="400">G17</text>
+<circle cx="288" cy="500" r="4.5" fill="#5d6b63"/>
+<text x="276" y="504" text-anchor="end" font-size="12" font-family="Consolas,monospace" fill="#7f8c85" font-weight="400">G16</text>
+<circle cx="288" cy="530" r="4.5" fill="#5d6b63"/>
+<text x="276" y="534" text-anchor="end" font-size="12" font-family="Consolas,monospace" fill="#7f8c85" font-weight="400">G4</text>
+<circle cx="288" cy="560" r="4.5" fill="#5d6b63"/>
+<text x="276" y="564" text-anchor="end" font-size="12" font-family="Consolas,monospace" fill="#7f8c85" font-weight="400">G0</text>
+<circle cx="288" cy="590" r="4.5" fill="#5d6b63"/>
+<text x="276" y="594" text-anchor="end" font-size="12" font-family="Consolas,monospace" fill="#7f8c85" font-weight="400">G2</text>
+<circle cx="288" cy="620" r="4.5" fill="#5d6b63"/>
+<text x="276" y="624" text-anchor="end" font-size="12" font-family="Consolas,monospace" fill="#7f8c85" font-weight="400">G15</text>
+<circle cx="288" cy="650" r="4.5" fill="#5d6b63"/>
+<text x="276" y="654" text-anchor="end" font-size="12" font-family="Consolas,monospace" fill="#7f8c85" font-weight="400">SD1</text>
+<circle cx="288" cy="680" r="4.5" fill="#5d6b63"/>
+<text x="276" y="684" text-anchor="end" font-size="12" font-family="Consolas,monospace" fill="#7f8c85" font-weight="400">SD0</text>
+<circle cx="288" cy="710" r="4.5" fill="#5d6b63"/>
+<text x="276" y="714" text-anchor="end" font-size="12" font-family="Consolas,monospace" fill="#7f8c85" font-weight="400">CLK</text>
+<rect x="380" y="60" width="22" height="760" rx="5" fill="#4a2626"/>
+<rect x="420" y="60" width="22" height="760" rx="5" fill="#262c40"/>
+<text x="391" y="52" text-anchor="middle" font-size="15" fill="#ffffff" font-weight="700">+</text>
+<text x="431" y="52" text-anchor="middle" font-size="15" fill="#ffffff" font-weight="700">&#8722;</text>
+<rect x="560" y="70" width="250" height="230" rx="10" fill="#b3261e"/>
+<text x="715" y="160" text-anchor="middle" font-size="16" fill="#ffffff" font-weight="700" font-family="Consolas,monospace">FT232RL</text>
+<text x="715" y="180" text-anchor="middle" font-size="12" fill="#ffe0dc">red USB adapter</text>
+<rect x="655" y="210" width="120" height="26" rx="4" fill="#7a1712"/><text x="715" y="228" text-anchor="middle" font-size="12" fill="#ffffff">Jumper on 3.3V</text>
+<rect x="560" y="370" width="250" height="260" rx="10" fill="#1f4f9c"/>
+<text x="715" y="490" text-anchor="middle" font-size="16" fill="#ffffff" font-weight="700" font-family="Consolas,monospace">HC-SR04</text>
+<text x="715" y="510" text-anchor="middle" font-size="12" fill="#dce6fb">ultrasonic sensor</text>
+<text x="715" y="530" text-anchor="middle" font-size="12" fill="#dce6fb">faces backwards</text>
+<text x="574" y="114" font-size="13" font-family="Consolas,monospace" fill="#ffffff">5V</text>
+<path d="M391 110 H560" fill="none" stroke="#e05555" stroke-width="5" stroke-linejoin="round"/>
+<circle cx="391" cy="110" r="6" fill="#e05555" stroke="#f2f2f2" stroke-width="2"/>
+<circle cx="560" cy="110" r="6" fill="#e05555" stroke="#f2f2f2" stroke-width="2"/>
+<text x="574" y="154" font-size="13" font-family="Consolas,monospace" fill="#ffffff">GND</text>
+<path d="M431 150 H560" fill="none" stroke="#8a9089" stroke-width="5.5" stroke-linejoin="round"/>
+<path d="M431 150 H560" fill="none" stroke="#1a1a1a" stroke-width="3.5" stroke-linejoin="round"/>
+<circle cx="431" cy="150" r="6" fill="#1a1a1a" stroke="#f2f2f2" stroke-width="2"/>
+<circle cx="560" cy="150" r="6" fill="#1a1a1a" stroke="#f2f2f2" stroke-width="2"/>
+<text x="574" y="254" font-size="13" font-family="Consolas,monospace" fill="#ffffff">RXD</text>
+<text x="574" y="284" font-size="13" font-family="Consolas,monospace" fill="#ffffff">TXD</text>
+<path d="M288 260 H335 V250 H560" fill="none" stroke="#5b8def" stroke-width="5" stroke-linejoin="round"/>
+<circle cx="288" cy="260" r="6" fill="#5b8def" stroke="#f2f2f2" stroke-width="2"/>
+<circle cx="560" cy="250" r="6" fill="#5b8def" stroke="#f2f2f2" stroke-width="2"/>
+<path d="M288 290 H350 V280 H560" fill="none" stroke="#4caf50" stroke-width="5" stroke-linejoin="round"/>
+<circle cx="288" cy="290" r="6" fill="#4caf50" stroke="#f2f2f2" stroke-width="2"/>
+<circle cx="560" cy="280" r="6" fill="#4caf50" stroke="#f2f2f2" stroke-width="2"/>
+<path d="M288 170 H431" fill="none" stroke="#8a9089" stroke-width="5.5" stroke-linejoin="round"/>
+<path d="M288 170 H431" fill="none" stroke="#1a1a1a" stroke-width="3.5" stroke-linejoin="round"/>
+<circle cx="288" cy="170" r="6" fill="#1a1a1a" stroke="#f2f2f2" stroke-width="2"/>
+<circle cx="431" cy="170" r="6" fill="#1a1a1a" stroke="#f2f2f2" stroke-width="2"/>
+<path d="M82 710 H55 V805 H391" fill="none" stroke="#e05555" stroke-width="5" stroke-linejoin="round"/>
+<circle cx="82" cy="710" r="6" fill="#e05555" stroke="#f2f2f2" stroke-width="2"/>
+<circle cx="391" cy="805" r="6" fill="#e05555" stroke="#f2f2f2" stroke-width="2"/>
+<text x="574" y="414" font-size="13" font-family="Consolas,monospace" fill="#ffffff">Vcc</text>
+<path d="M391 410 H560" fill="none" stroke="#e05555" stroke-width="5" stroke-linejoin="round"/>
+<circle cx="391" cy="410" r="6" fill="#e05555" stroke="#f2f2f2" stroke-width="2"/>
+<circle cx="560" cy="410" r="6" fill="#e05555" stroke="#f2f2f2" stroke-width="2"/>
+<text x="574" y="464" font-size="13" font-family="Consolas,monospace" fill="#ffffff">Trig</text>
+<path d="M288 380 H345 V460 H560" fill="none" stroke="#f2c230" stroke-width="5" stroke-linejoin="round"/>
+<circle cx="288" cy="380" r="6" fill="#f2c230" stroke="#f2f2f2" stroke-width="2"/>
+<circle cx="560" cy="460" r="6" fill="#f2c230" stroke="#f2f2f2" stroke-width="2"/>
+<text x="574" y="564" font-size="13" font-family="Consolas,monospace" fill="#ffffff">Echo</text>
+<path d="M288 410 H330 V560 H480" fill="none" stroke="#f08a24" stroke-width="5" stroke-linejoin="round"/>
+<circle cx="288" cy="410" r="6" fill="#f08a24" stroke="#f2f2f2" stroke-width="2"/>
+<path d="M480 560 H560" fill="none" stroke="#f08a24" stroke-width="5" stroke-linejoin="round"/>
+<circle cx="560" cy="560" r="6" fill="#f08a24" stroke="#f2f2f2" stroke-width="2"/>
+<path d="M480 560 V645 H431" fill="none" stroke="#8a9089" stroke-width="5.5" stroke-linejoin="round"/>
+<path d="M480 560 V645 H431" fill="none" stroke="#1a1a1a" stroke-width="3.5" stroke-linejoin="round"/>
+<circle cx="431" cy="645" r="6" fill="#1a1a1a" stroke="#f2f2f2" stroke-width="2"/>
+<circle cx="480" cy="560" r="6" fill="#f08a24" stroke="#f2f2f2" stroke-width="2"/>
+<rect x="497" y="550" width="44" height="20" rx="3" fill="#d9c7a3" stroke="#6b5a3a"/>
+<text x="519" y="542" text-anchor="middle" font-size="12" fill="#ffffff">1 k&#937;</text>
+<rect x="470" y="582" width="20" height="44" rx="3" fill="#d9c7a3" stroke="#6b5a3a"/>
+<text x="495" y="608" font-size="12" fill="#ffffff">2 k&#937;</text>
+<text x="574" y="614" font-size="13" font-family="Consolas,monospace" fill="#ffffff">Gnd</text>
+<path d="M560 610 H535 V690 H431" fill="none" stroke="#8a9089" stroke-width="5.5" stroke-linejoin="round"/>
+<path d="M560 610 H535 V690 H431" fill="none" stroke="#1a1a1a" stroke-width="3.5" stroke-linejoin="round"/>
+<circle cx="431" cy="690" r="6" fill="#1a1a1a" stroke="#f2f2f2" stroke-width="2"/>
+<circle cx="560" cy="610" r="6" fill="#1a1a1a" stroke="#f2f2f2" stroke-width="2"/>
+<text x="560" y="730" font-size="12" fill="#b8c2bd">Echo is 5 V: the 1 k&#937; and 2 k&#937;</text>
+<text x="560" y="747" font-size="12" fill="#b8c2bd">resistors bring it down to about 3.3 V</text>
+<text x="560" y="780" font-size="12" fill="#b8c2bd">TX and RX cross over:</text>
+<text x="560" y="797" font-size="12" fill="#b8c2bd">TXD to RXD, RXD to TXD</text>
+</svg>
+
+</div>
+<p class="caption">Wire colours match the tables below. A wire drawn across a rail just passes over it; it only connects where it ends in a dot. On your breadboard, the rails are the long + and &#8722; strips along the edge. Pin names are the ones printed on the ESP32 board.</p>
+
+<h3>Step 1: Breadboard power rails</h3>
+<p>Use one side rail of the breadboard for <strong>+5V</strong> and the rail next to it for <strong>GND</strong>. All three boards share these rails.</p>
+
+<h3>Step 2: Red adapter to ESP32 and rails</h3>
+<table>
+  <tr><th>Red adapter pin</th><th>Connect to</th><th>Suggested wire</th></tr>
+  <tr><td>TXD</td><td>ESP32 <strong>RXD</strong> (GPIO3)</td><td><span class="wire" style="background:#2e7d32"></span>Green</td></tr>
+  <tr><td>RXD</td><td>ESP32 <strong>TXD</strong> (GPIO1)</td><td><span class="wire" style="background:#1565c0"></span>Blue</td></tr>
+  <tr><td>5V (side pin)</td><td>Breadboard <strong>+5V rail</strong></td><td><span class="wire" style="background:#d32f2f"></span>Red</td></tr>
+  <tr><td>GND</td><td>Breadboard <strong>GND rail</strong></td><td><span class="wire" style="background:#212121"></span>Black</td></tr>
+</table>
+<div class="note">TX and RX are <strong>crossed</strong>: what one board transmits, the other receives. This is the most common wiring mistake.</div>
+
+<h3>Step 3: ESP32 power</h3>
+<table>
+  <tr><th>ESP32 pin</th><th>Connect to</th><th>Suggested wire</th></tr>
+  <tr><td>V5</td><td>Breadboard <strong>+5V rail</strong></td><td><span class="wire" style="background:#d32f2f"></span>Red</td></tr>
+  <tr><td>GND</td><td>Breadboard <strong>GND rail</strong></td><td><span class="wire" style="background:#212121"></span>Black</td></tr>
+</table>
+
+<h3>Step 4: HC-SR04 sensor</h3>
+<table>
+  <tr><th>HC-SR04 pin</th><th>Connect to</th><th>Suggested wire</th></tr>
+  <tr><td>Vcc</td><td>Breadboard <strong>+5V rail</strong> (the sensor needs 5 V)</td><td><span class="wire" style="background:#d32f2f"></span>Red</td></tr>
+  <tr><td>Gnd</td><td>Breadboard <strong>GND rail</strong></td><td><span class="wire" style="background:#212121"></span>Black</td></tr>
+  <tr><td>Trig</td><td>ESP32 <strong>G19</strong> (directly)</td><td><span class="wire" style="background:#f9a825"></span>Yellow</td></tr>
+  <tr><td>Echo</td><td>One end of the <strong>1 kΩ</strong> resistor</td><td><span class="wire" style="background:#ef6c00"></span>Orange</td></tr>
+</table>
+
+<h3>Step 5: The voltage divider on Echo</h3>
+<pre>HC-SR04 Echo ──[ 1 kΩ ]──┬──── ESP32 G18
+                          │
+                       [ 2 kΩ ]
+                          │
+                         GND rail</pre>
+<p>The sensor's Echo signal is 5 V. The two resistors divide it to about 3.3 V (5 × 2 ÷ 3), which is safe for the ESP32.</p>
+
+<h3>Final check before powering on</h3>
+<ul>
+  <li>The jumper on the red adapter is on <strong>3.3V</strong>.</li>
+  <li>TXD goes to RXD and RXD goes to TXD.</li>
+  <li>Every board's GND is on the same GND rail.</li>
+  <li>The sensor's Vcc and the ESP32's V5 are on the +5V rail. Nothing is connected to the ESP32's 3V3 pin.</li>
+  <li>Echo reaches G18 only through the 1 kΩ resistor.</li>
+</ul>
+
+<h2 id="upload">6. Uploading the code</h2>
+<ol class="steps">
+  <li>Copy the <code>Rear-View Sensor</code> folder into your project folder.</li>
+  <li><strong>Wi-Fi, once:</strong> in the <code>include</code> folder, copy <code>secrets.example.h</code> to <code>secrets.h</code> and put in the <strong>same hotspot name and password as the Display Unit</strong>. Without <code>secrets.h</code> the build stops with a message telling you to do this.
+<pre>Copy-Item ".\Rear-View Sensor\include\secrets.example.h" ".\Rear-View Sensor\include\secrets.h"</pre></li>
+  <li>In VS Code, choose <strong>File → Open Folder</strong> and open the <code>Rear-View Sensor</code> folder itself, so that PlatformIO finds <code>platformio.ini</code>.</li>
+  <li>Plug the mini-USB cable into the red adapter and the laptop. If Windows does not show a new COM port in Device Manager, install the FTDI "VCP" driver.</li>
+  <li>Put the ESP32 into upload mode:
+    <ol>
+      <li>Press and <strong>hold BOOT</strong>.</li>
+      <li>Press and release <strong>RST</strong>.</li>
+      <li>Release <strong>BOOT</strong>.</li>
+    </ol>
+  </li>
+  <li>Click the PlatformIO <strong>Upload</strong> button (→ arrow in the bottom bar), or run:
+<pre>pio run -t upload</pre></li>
+  <li>When it shows <code>SUCCESS</code>, press <strong>RST</strong> once to start the program.</li>
+</ol>
+<div class="note">The red adapter cannot press BOOT and RST by itself the way a board's built-in USB can. Repeat the BOOT and RST steps every time you upload.</div>
+<div class="note">If PlatformIO picks the wrong COM port, open <code>platformio.ini</code>, remove the <code>;</code> in front of <code>upload_port</code> and <code>monitor_port</code>, and set your port, for example <code>COM5</code>.</div>
+
+<h2 id="run">7. Running and testing</h2>
+<ol class="steps">
+  <li>Open the Serial Monitor (plug icon in the PlatformIO bar), or run:
+<pre>pio device monitor</pre></li>
+  <li>Make sure the speed is <strong>115200</strong>. Press <strong>RST</strong> to see the start message.</li>
+  <li>Point the sensor at an open space, then move your hand slowly towards it.</li>
+</ol>
+<p>Expected output:</p>
+<pre>=================================
+   Rear-View Sensor is ready
+   Move your hand towards it
+=================================
+[----------] SAFE     | nothing close behind
+[#---------] CAUTION  | 132 cm
+[####------] WARNING  |  86 cm - slow down
+[######----] DANGER   |  41 cm - very close
+[########--] STOP!!!  |  22 cm - STOP NOW</pre>
+<p>The bar fills up as the object gets closer.</p>
+
+<h3>Accuracy test</h3>
+<p>Place a book at 20 cm, 50 cm and 100 cm from the sensor, measured with a ruler, and compare with the printed value. A difference of 1 to 2 cm is normal.</p>
+<table>
+  <tr><th>Actual distance</th><th>Expected zone</th><th>Measured (fill in)</th></tr>
+  <tr><td>20 cm</td><td class="z-bad">STOP</td><td></td></tr>
+  <tr><td>40 cm</td><td class="z-bad">DANGER</td><td></td></tr>
+  <tr><td>75 cm</td><td class="z-warn">WARNING</td><td></td></tr>
+  <tr><td>120 cm</td><td class="z-caution">CAUTION</td><td></td></tr>
+  <tr><td>200 cm</td><td class="z-safe">SAFE</td><td></td></tr>
+</table>
+
+<h2 id="zones">8. Warning zones</h2>
+<table>
+  <tr><th>Distance</th><th>Zone</th><th>Meaning</th></tr>
+  <tr><td>150 cm or more, or nothing</td><td class="z-safe">SAFE</td><td>Nothing close behind</td></tr>
+  <tr><td>100 to 150 cm</td><td class="z-caution">CAUTION</td><td>An object is behind; keep reversing slowly</td></tr>
+  <tr><td>50 to 100 cm</td><td class="z-warn">WARNING</td><td>Slow down</td></tr>
+  <tr><td>30 to 50 cm</td><td class="z-bad">DANGER</td><td>Very close</td></tr>
+  <tr><td>Less than 30 cm</td><td class="z-bad">STOP</td><td>Stop now</td></tr>
+</table>
+
+<h2 id="display">8a. Showing the distance on the Display Unit</h2>
+<p>The sensor joins the same phone hotspot as the other units and broadcasts each reading, about 5 to 8 times a second, on UDP port <strong>4210</strong>, the port the Display Unit already listens on for the GPS and Fuel-Battery units. Each message is small:</p>
+<pre>{"type":"rear","cm":85.4}    an object 85.4 cm behind
+{"type":"rear","cm":-1}      nothing in range</pre>
+<h3>On the screen</h3>
+<ol class="steps">
+  <li>The Cluster page has three buttons along the bottom: <strong>D</strong> Drive, <strong>N</strong> Neutral and <strong>R</strong> Reverse. The selected one is filled in.</li>
+  <li>Touch <strong>R</strong>. The Rear view page opens over every other page and shows the distance, the zone (SAFE, CAUTION, WARNING, DANGER, STOP), what to do, and a car with four arcs behind it that light up as the object gets closer.</li>
+  <li>Touch <strong>D</strong> or <strong>N</strong> to go back to the page that was showing.</li>
+  <li>On the Narrow Road page a small <strong>R</strong> button sits bottom right, for when an alert says to reverse.</li>
+</ol>
+<p>The top right of the Rear view page says <strong>Sensor live</strong> while readings arrive. If none arrive for 1.5 seconds it says <strong>Sensor not found</strong> and the distance shows <code>--</code>.</p>
+<p>The Serial Monitor shows <code>[Wi-Fi] Connected to ...</code> once the sensor has joined the hotspot. It keeps measuring and printing even when Wi-Fi is down, and reconnects by itself.</p>
+
+<h2 id="trouble">9. Troubleshooting</h2>
+<table>
+  <tr><th>Problem</th><th>Likely cause and fix</th></tr>
+  <tr><td>Upload fails: <code>Failed to connect to ESP32</code></td><td>The board was not in upload mode. Hold BOOT, tap RST, release BOOT and upload again. If it still fails, swap the TX and RX wires.</td></tr>
+  <tr><td>No COM port appears</td><td>Install the FTDI VCP driver. Try another USB port. Make sure the mini-USB cable carries data and is not a charging-only cable.</td></tr>
+  <tr><td>Upload succeeds but nothing prints</td><td>Press RST once. Check that the Serial Monitor speed is 115200.</td></tr>
+  <tr><td>Strange symbols in the Serial Monitor</td><td>Wrong speed. Set it to 115200.</td></tr>
+  <tr><td>Always shows SAFE</td><td>Check that Trig is on G19 and Echo is on G18 through the resistor. Check that the sensor's Vcc is on 5 V, not 3.3 V.</td></tr>
+  <tr><td>Always shows STOP or 0 cm</td><td>Something is right in front of the sensor, or Trig and Echo are swapped.</td></tr>
+  <tr><td>Values jump around</td><td>Point the sensor at a flat, hard surface. Soft objects such as cloth absorb sound. Keep the wires short and firm.</td></tr>
+  <tr><td>Build stops: <code>Copy include/secrets.example.h to include/secrets.h</code></td><td>Do the Wi-Fi step in <a href="#upload">Uploading the code</a>.</td></tr>
+  <tr><td>Display Unit says <strong>Sensor not found</strong></td><td>Check that the Serial Monitor shows <code>[Wi-Fi] Connected</code>. If it doesn't, check the hotspot name and password in <code>secrets.h</code>, and that the hotspot is 2.4 GHz. Both units must be on the <strong>same</strong> hotspot.</td></tr>
+  <tr><td>ESP32 restarts by itself</td><td>Not enough power. Use a USB port directly on the laptop, not a hub.</td></tr>
+</table>
+
+<h2 id="change">10. Changing the settings</h2>
+<p>All settings are at the top of <code>src/main.cpp</code>:</p>
+<table>
+  <tr><th>Setting</th><th>Default</th><th>What it does</th></tr>
+  <tr><td><code>TRIG_PIN</code>, <code>ECHO_PIN</code></td><td>19, 18</td><td>The ESP32 pins used for the sensor</td></tr>
+  <tr><td><code>ZONE_CAUTION</code></td><td>150 cm</td><td>Where the caution zone starts</td></tr>
+  <tr><td><code>ZONE_WARNING</code></td><td>100 cm</td><td>Where the warning zone starts</td></tr>
+  <tr><td><code>ZONE_DANGER</code></td><td>50 cm</td><td>Where the danger zone starts</td></tr>
+  <tr><td><code>ZONE_STOP</code></td><td>30 cm</td><td>Where the stop zone starts</td></tr>
+  <tr><td><code>LOOP_DELAY_MS</code></td><td>100 ms</td><td>Pause between readings (about 5 to 8 readings a second, each sent to the Display Unit)</td></tr>
+  <tr><td><code>PRINT_EVERY_MS</code></td><td>200 ms</td><td>How often the Serial Monitor prints (5 times a second)</td></tr>
+</table>
+<p>After any change, upload again using the BOOT and RST steps.</p>
+
+<h2 id="limits">11. Limitations</h2>
+<ul>
+  <li><strong>Narrow beam:</strong> the sensor sees about 15° wide, so one sensor covers only the centre of the bumper. Real cars use three or four sensors.</li>
+  <li><strong>Thin or soft objects:</strong> thin poles, wires and soft materials such as cloth may not reflect enough sound.</li>
+  <li><strong>Weather:</strong> the HC-SR04 is not waterproof. For a real vehicle, use the waterproof JSN-SR04T, which has the same Trig and Echo pins and works with this code.</li>
+  <li><strong>Range:</strong> about 2 cm to 4 m, which is enough for parking at low speed.</li>
+  <li><strong>Temperature:</strong> the speed of sound changes slightly with temperature, so readings may differ by about 1 to 2 percent on very hot or cold days.</li>
+</ul>
+
+<h2 id="files">12. Files in this folder</h2>
+<table>
+  <tr><th>File</th><th>Purpose</th></tr>
+  <tr><td><code>include/secrets.example.h</code></td><td>Template for your hotspot name and password; copy it to <code>secrets.h</code>, which stays off GitHub</td></tr>
+  <tr><td><code>platformio.ini</code></td><td>Board, platform, upload and monitor settings</td></tr>
+  <tr><td><code>src/main.cpp</code></td><td>The full program</td></tr>
+  <tr><td><code>guide.html</code></td><td>This guide</td></tr>
+  <tr><td><code>.gitignore</code></td><td>Keeps build files out of Git</td></tr>
+</table>
+
+<footer>Rear-View Sensor · ESP32 + HC-SR04 reverse parking sensor</footer>
+</main>
+</body>
+</html>

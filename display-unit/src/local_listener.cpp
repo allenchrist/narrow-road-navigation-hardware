@@ -62,6 +62,11 @@ void LocalListener::update(uint16_t port) {
       b.low = doc["low"] | false;
       b.receivedMs = now;
       battery_ = b;
+    } else if (doc["type"] == "rear") {
+      RearReading r;
+      r.cm = doc["cm"] | -1.0f;
+      r.receivedMs = now;
+      rear_ = r;
     }
     // anything else is not for this screen
   }

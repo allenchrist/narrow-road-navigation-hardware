@@ -82,6 +82,11 @@ float acsSupplyMv(float vccPinMv, float vccRatio, bool *measured) {
   return ok ? mv : 5000;
 }
 
+float acsSupplyFromZero(float zeroOutMv) {
+  float mv = zeroOutMv * 2;
+  return mv >= 4000 && mv <= 5600 ? mv : 5000;
+}
+
 float acsMilliamps(float outPinMv, float outRatio, float supplyMv, float mvPerAmp,
                    const CurrentCalibration &cal, float deadbandMa) {
   float out = outPinMv / outRatio;

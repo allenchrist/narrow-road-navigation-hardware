@@ -46,3 +46,15 @@
 
 // The Battery page goes back to the Cluster page by itself after this long
 #define BATTERY_PAGE_TIMEOUT_MS 30000
+
+// ── Gear and the Rear view page ─────────────────────────────────────────────
+// Touching R on the Cluster page (or the R button on the Narrow Road page)
+// opens the Rear view page, which shows the Rear-View Sensor's distance.
+// Touching D or N goes back. The sensor broadcasts on LOCAL_UDP_PORT; older
+// than this and the page says the sensor isn't found.
+#define REAR_FRESH_MS 1500
+// Warning zones in cm: the same as the Rear-View Sensor's
+#define REAR_ZONE_CAUTION_CM 150
+#define REAR_ZONE_WARNING_CM 100
+#define REAR_ZONE_DANGER_CM 50
+#define REAR_ZONE_STOP_CM 30

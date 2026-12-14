@@ -10,9 +10,17 @@
 // three things a driver glances at
 //   top        clock, server and GPS status
 //   middle     a big speed dial, fuel % on the left and battery % on the right
+//   bottom     the gear: D (Drive), N (Neutral), R (Reverse), as three big buttons
 // Touching the battery percentage (anywhere on its gauge) opens the Battery page: state of charge, state
 // of health, depth of discharge, voltage, current, power, time left. Back
 // returns to the Cluster page.
+//
+// Rear view page, only while R is selected, over every other page: the
+// distance behind from the Rear-View Sensor, a car with zone arcs that light
+// up as the gap closes, the zone (SAFE, CAUTION, WARNING, DANGER, STOP) and
+// what to do. The D N R buttons stay at the bottom: D or N goes back. On the
+// Narrow Road page a small R button, bottom right, opens it too, for when an
+// alert says to reverse.
 //
 // Narrow Road page, at a narrow road's entrance, inside one, or whenever
 // there's an alert. It opens by itself, over the Cluster and Battery pages,
@@ -55,6 +63,10 @@ void uiShowFuel(bool fresh, bool ok, bool calibrated, float percent, float litre
 void uiShowBattery(bool fresh, bool ok, float volts, float amps, float percent,
                    float minutesLeft, bool low, float soh = -1, bool sohMeasured = false,
                    float capacityMah = -1, int cells = 0, bool currentOk = true);
+
+// From the Rear-View Sensor: the distance behind in cm, -1 when nothing is in
+// range. fresh is false when the sensor has gone quiet.
+void uiShowRear(bool fresh, float cm);
 
 // The Battery page, as if its gauge or Back were tapped
 void uiOpenBatteryDetails();

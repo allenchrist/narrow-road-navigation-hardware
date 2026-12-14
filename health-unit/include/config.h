@@ -11,12 +11,18 @@
 
 // ── Pins (ordinary ESP32 DevKit) ────────────────────────────────────────────
 // Analog inputs must be ADC1 pins (GPIO32 to 39): ADC2 pins stop working
-// while Wi-Fi is on. All the ADC1 pins are on the board's left side.
+// while Wi-Fi is on. All the ADC1 pins are on the board's left side:
+//   D32 D33 D34 D35 VP (36) VN (39). VN is free.
 #define WATER_SIGNAL_PIN 34  // Water sensor S         -> D34 (left side)
 #define WATER_POWER_PIN 33   // Water sensor +         -> D33 (left side): on only while reading
 #define VSENSE_PIN 35        // Voltage sensor S       -> D35 (left side)
 #define ACS_OUT_PIN 32       // ACS712 OUT, halved     -> D32 (left side), through 10k / 10k
-#define ACS_VCC_PIN 36       // the 5 V rail, a third  -> VP  (left side), through 20k / 10k
+// Optional: the ACS712's 5 V supply, a third, through 20k / 10k, so the
+// current stays right when the supply changes (USB about 4.7 V, the buck
+// converter 5.0 V). -1 = not wired: the supply is taken as 5.0 V, and the
+// zero command (or unplugging the battery for 3 seconds) sets the 0 A point.
+// Wired? Put 36 (VP) or 39 (VN) here.
+#define ACS_VCC_PIN -1
 
 // ── Battery voltage sensor ──────────────────────────────────────────────────
 #define VSENSE_RATIO 5.0f    // the voltage sensor's 30k + 7.5k divider: battery = pin x 5
@@ -30,7 +36,7 @@
 #define ACS_MV_PER_AMP 185.0f  // 5 A: 185; 20 A version: 100; 30 A version: 66
 #define ACS_OUT_RATIO 0.5f     // the 10k / 10k divider on OUT: the pin sees half
 #define ACS_VCC_RATIO 3.0f     // the 20k / 10k divider on the 5 V rail: rail = pin x 3
-#define ACS_DEADBAND_MA 20     // smaller than this counts as 0 A (the sensor's own noise)
+#define ACS_DEADBAND_MA 40     // smaller than this counts as 0 A (the sensor's and the ESP32's noise)
 
 // ── Battery defaults (change any time with the cells and mah commands) ──────
 #define BATTERY_CELLS 3       // cells in series: 3 for 11.1 V

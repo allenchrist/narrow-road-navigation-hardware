@@ -32,8 +32,15 @@
 // This board (E32R35T) has RESISTIVE touch: an XPT2046 on the display's SPI
 // bus, chip select GPIO 33 (TOUCH_CS in platformio.ini), interrupt GPIO 36.
 // It's calibrated on the screen the first time and the result is saved.
-// How hard a press must be to count (TFT_eSPI's units): lower = lighter touch
-#define TOUCH_PRESSURE 350
+// How hard a press must be to count (TFT_eSPI's units): lower = lighter touch.
+// A new press must reach TOUCH_PRESSURE; once pressed, it stays pressed down
+// to TOUCH_PRESSURE_HOLD, so a finger easing off a little doesn't let go.
+// These are the defaults: type touchz in the serial monitor to see how hard
+// your presses are, and touchsens <number> to change it without rebuilding.
+#define TOUCH_PRESSURE 250
+#define TOUCH_PRESSURE_HOLD 150
+// How often the touch is read, in ms (LVGL's default is 30)
+#define TOUCH_READ_MS 15
 
 // The CAPACITIVE version of the board uses a GT911 instead. Only for that
 // board: set TOUCH_GT911 to 1 here and remove -DTOUCH_CS=33 from platformio.ini.

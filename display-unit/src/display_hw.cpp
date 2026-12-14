@@ -31,6 +31,10 @@ TAMC_GT911 touch(TOUCH_SDA, TOUCH_SCL, TOUCH_INT, TOUCH_RST, LCD_WIDTH, LCD_HEIG
 Preferences touchPrefs;
 uint16_t touchCal[5] = {0, 0, 0, 0, 0};
 bool touchReady = false;
+// How hard a press must be to start, and to stay pressed: from board.h, or
+// the value saved with the touchsens command
+int pressStart = TOUCH_PRESSURE;
+int pressHold = TOUCH_PRESSURE_HOLD;
 #endif
 
 lv_disp_draw_buf_t drawBuffer;
@@ -58,21 +62,23 @@ void flush(lv_disp_drv_t *driver, const lv_area_t *area, lv_color_t *pixels) {
 // One steady reading from the resistive panel: several quick samples, only
 // those pressed firmly enough, and the middle one of them. A resistive panel
 // gives noisy readings, especially as a finger lands or lifts, so single
-// samples would make the point jump around.
-bool sampleTouch(uint16_t &x, uint16_t &y) {
+// samples would make the point jump around. pressure: the least that counts.
+bool sampleTouch(uint16_t &x, uint16_t &y, int pressure) {
   constexpr int kSamples = 7;
   uint16_t xs[kSamples], ys[kSamples];
   int n = 0;
   for (int i = 0; i < kSamples; i++) {
-    if (tft.getTouchRawZ() < TOUCH_PRESSURE) continue;
+    if (tft.getTouchRawZ() < pressure) continue;
     uint16_t rx, ry;
     tft.getTouchRaw(&rx, &ry);
-    if (tft.getTouchRawZ() < TOUCH_PRESSURE) continue;  // lifted while reading: don't trust it
+    if (tft.getTouchRawZ() < pressure) continue;  // lifted while reading: don't trust it
     xs[n] = rx;
     ys[n] = ry;
     n++;
   }
-  if (n < 4) return false;
+  // 3 good samples of 7 are enough for a light touch; the middle one of them
+  // still throws away a stray reading
+  if (n < 3) return false;
   std::sort(xs, xs + n);
   std::sort(ys, ys + n);
   int rx = xs[n / 2], ry = ys[n / 2];
@@ -111,15 +117,16 @@ void readTouch(lv_indev_drv_t *, lv_indev_data_t *data) {
     data->point.y = touch.points[0].y;
   }
 #else
-  // Pressed after 2 good readings in a row, released after 2 empty ones, so
-  // a brief flicker neither starts nor ends a press. The point is smoothed,
-  // and a sudden jump while pressed is ignored as noise.
+  // Pressed after 2 good readings in a row (30 ms), released after 3 empty
+  // ones (45 ms), so a brief flicker neither starts nor ends a press. Once
+  // pressed, a lighter touch keeps it pressed. The point is smoothed, and a
+  // sudden jump while pressed is ignored as noise.
   static int pressedCount = 0, releasedCount = 0;
   static bool down = false;
   static float fx = 0, fy = 0;
   if (!touchReady) return;
   uint16_t x, y;
-  if (sampleTouch(x, y)) {
+  if (sampleTouch(x, y, down ? pressHold : pressStart)) {
     releasedCount = 0;
     if (!down) {
       if (++pressedCount >= 2) {
@@ -134,7 +141,7 @@ void readTouch(lv_indev_drv_t *, lv_indev_data_t *data) {
     }
   } else {
     pressedCount = 0;
-    if (down && ++releasedCount >= 2) down = false;
+    if (down && ++releasedCount >= 3) down = false;
   }
   if (down) {
     data->state = LV_INDEV_STATE_PR;
@@ -189,6 +196,14 @@ void touchBegin() {
   }
   if (!saved) runTouchCalibration();
   tft.setTouch(touchCal);
+
+  // A sensitivity saved with the touchsens command
+  int savedPressure = touchPrefs.getInt("press", 0);
+  if (savedPressure > 0) {
+    pressStart = savedPressure;
+    pressHold = savedPressure * 6 / 10;
+  }
+  Serial.printf("[Touch] A press counts from %d (stays pressed down to %d)\n", pressStart, pressHold);
   touchReady = true;
   Serial.printf("[Touch] XPT2046 ready (calibration %u, %u, %u, %u, %u)\n", touchCal[0], touchCal[1],
                 touchCal[2], touchCal[3], touchCal[4]);
@@ -233,13 +248,60 @@ bool displayBegin() {
   touchDriver.read_cb = readTouch;
   // A finger wobbles a little on a resistive panel: don't take that for a drag
   touchDriver.scroll_limit = 25;
-  lv_indev_drv_register(&touchDriver);
+  lv_indev_t *touchInput = lv_indev_drv_register(&touchDriver);
+  // Read the touch more often than LVGL's default, so taps feel immediate
+  lv_timer_set_period(touchInput->driver->read_timer, TOUCH_READ_MS);
 
   Serial.println("[Display] Ready");
   return true;
 }
 
 void displayLoop() { lv_timer_handler(); }
+
+void displayShowTouchPressure(uint32_t ms) {
+#if !TOUCH_GT911
+  Serial.printf("[Touch] Press the screen: a press counts from %d. Showing pressure for %u s...\n",
+                pressStart, ms / 1000);
+  uint32_t start = millis();
+  int strongest = 0;
+  while (millis() - start < ms) {
+    int z = 0;
+    for (int i = 0; i < 10; i++) {
+      z = std::max(z, static_cast<int>(tft.getTouchRawZ()));
+      delay(10);
+    }
+    strongest = std::max(strongest, z);
+    if (z > 20) Serial.printf("  pressure %4d %s\n", z, z >= pressStart ? "(counts)" : "(too light)");
+  }
+  Serial.printf("[Touch] Strongest %d. A light tap that shows (too light)? Set a number a little\n"
+                "        below it, for example: touchsens %d\n",
+                strongest, std::max(100, strongest * 7 / 10));
+#else
+  (void)ms;
+  Serial.println("[Touch] Only for the resistive (XPT2046) screen");
+#endif
+}
+
+void displaySetTouchSensitivity(int pressure) {
+#if !TOUCH_GT911
+  Preferences p;
+  p.begin("touch", false);
+  if (pressure <= 0) {
+    p.remove("press");
+    pressStart = TOUCH_PRESSURE;
+    pressHold = TOUCH_PRESSURE_HOLD;
+  } else {
+    pressure = std::min(std::max(pressure, 80), 1500);  // too low and noise counts as touches
+    p.putInt("press", pressure);
+    pressStart = pressure;
+    pressHold = pressure * 6 / 10;
+  }
+  p.end();
+  Serial.printf("[Touch] Saved: a press counts from %d (stays pressed down to %d)\n", pressStart, pressHold);
+#else
+  (void)pressure;
+#endif
+}
 
 void displayForgetTouchCalibration() {
 #if !TOUCH_GT911

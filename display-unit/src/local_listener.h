@@ -8,6 +8,7 @@
 //   main unit:    {"type":"position","fix":true,"lat":..,"lon":..,"speed":..,"heading":..}
 //   health unit:  {"type":"fuel","ok":true,"calibrated":true,"percent":62.0,"litres":3.1,...}
 //                 {"type":"battery","ok":true,"volts":15.2,"amps":0.42,"percent":71,...}
+//   rear-view sensor: {"type":"rear","cm":85.4}   (cm is -1 when nothing is in range)
 // Any other "type" is ignored.
 struct PositionReading {
   bool fix = false;
@@ -43,6 +44,11 @@ struct BatteryReading {
   uint32_t receivedMs = 0;
 };
 
+struct RearReading {
+  float cm = -1;  // distance to the object behind, -1 when nothing is in range
+  uint32_t receivedMs = 0;
+};
+
 class LocalListener {
  public:
   // Starts listening once Wi-Fi is up; safe to call every loop
@@ -52,6 +58,7 @@ class LocalListener {
   const PositionReading &position() const { return position_; }
   const FuelReading &fuel() const { return fuel_; }
   const BatteryReading &battery() const { return battery_; }
+  const RearReading &rear() const { return rear_; }
 
  private:
   WiFiUDP udp_;
@@ -59,4 +66,5 @@ class LocalListener {
   PositionReading position_;
   FuelReading fuel_;
   BatteryReading battery_;
+  RearReading rear_;
 };

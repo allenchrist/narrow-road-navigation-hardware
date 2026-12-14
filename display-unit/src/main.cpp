@@ -22,7 +22,10 @@ uint32_t lastStatusMs = 0;
 String serialLine;
 
 // Typed in the serial monitor:
-//   touchcal  calibrate the touch screen again (restarts the screen)
+//   touchcal          calibrate the touch screen again (restarts the screen)
+//   touchz            show how hard the screen is pressed, for 10 seconds
+//   touchsens <n>     a press counts from n (lower = more sensitive), saved;
+//                     touchsens 0 goes back to the default
 void readSerialCommand() {
   while (Serial.available()) {
     char c = Serial.read();
@@ -36,8 +39,18 @@ void readSerialCommand() {
       displayForgetTouchCalibration();
       delay(200);
       ESP.restart();
+    } else if (serialLine == "touchz") {
+      displayShowTouchPressure(10000);
+    } else if (serialLine.startsWith("touchsens")) {
+      String n = serialLine.substring(9);
+      n.trim();
+      if (n.length()) {
+        displaySetTouchSensitivity(n.toInt());
+      } else {
+        Serial.println("Type touchsens and a number, for example: touchsens 200 (0 = default)");
+      }
     } else if (serialLine.length()) {
-      Serial.println("Commands: touchcal");
+      Serial.println("Commands: touchcal, touchz, touchsens <number>");
     }
     serialLine = "";
   }
@@ -80,6 +93,8 @@ void loop() {
   uiShowBattery(b.receivedMs && now - b.receivedMs < HEALTH_FRESH_MS, b.ok, b.volts, b.amps,
                 b.percent, b.minutesLeft, b.low, b.soh, b.sohMeasured, b.capacityMah, b.cells,
                 b.currentOk);
+  const RearReading &r = local.rear();
+  uiShowRear(r.receivedMs && now - r.receivedMs < REAR_FRESH_MS, r.cm);
 
   readSerialCommand();
 

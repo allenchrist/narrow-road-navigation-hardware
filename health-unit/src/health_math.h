@@ -56,6 +56,11 @@ struct CurrentCalibration {
 // the reading is outside 4.0 to 5.6 V (the divider isn't wired)
 float acsSupplyMv(float vccPinMv, float vccRatio, bool *measured = nullptr);
 
+// The ACS712's supply worked out from its 0 A reading (OUT, before the
+// divider), for when the supply isn't measured: at 0 A it gives half its
+// supply. 5000 if the reading makes no sense (not 2.0 to 2.8 V).
+float acsSupplyFromZero(float zeroOutMv);
+
 // Milliamps through the ACS712, positive while the battery discharges.
 // outPinMv: the ESP32 pin after the OUT divider (outRatio, 0.5 for 10k/10k).
 // Readings within deadbandMa of 0 count as 0.

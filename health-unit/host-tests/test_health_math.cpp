@@ -30,7 +30,18 @@ float cellVoltsAt(float percent) {
   return (lo + hi) / 2;
 }
 
+void testSupplyFromZero() {
+  check(near(acsSupplyFromZero(2350), 4700, 0.5f), "acs: 2.35 V at 0 A means a 4.7 V supply");
+  check(near(acsSupplyFromZero(1000), 5000, 0.5f), "acs: a nonsense zero falls back to 5.0 V");
+  // On 4.7 V USB, zeroed: a real 0.8 A reads 0.8 A, not 6 % low
+  CurrentCalibration cal;
+  float supply = acsSupplyFromZero(2350);
+  float outPin = (2350 + 0.8f * 185 * 4700 / 5000) / 2;
+  check(near(acsMilliamps(outPin, 0.5f, supply, 185, cal, 40), 800, 2), "acs: 0.8 A reads right on a 4.7 V supply");
+}
+
 int main() {
+  testSupplyFromZero();
   // Median ignores wild readings
   float readings[] = {1201, 1203, 3100, 1202, 40};
   check(near(medianOf(readings, 5), 1202, 0.001f), "median: ignores the two wild readings");
