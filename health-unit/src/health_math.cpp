@@ -96,6 +96,15 @@ float acsMilliamps(float outPinMv, float outRatio, float supplyMv, float mvPerAm
   return fabsf(ma) < deadbandMa ? 0 : ma;
 }
 
+float potMilliamps(float pinMv, float zeroMv, float spanMv, float maxMa, const CurrentCalibration &cal,
+                   float deadbandMa) {
+  if (spanMv <= 0) return 0;
+  float ma = (pinMv - zeroMv) / spanMv * maxMa / cal.trim * cal.direction;
+  if (ma > maxMa) ma = maxMa;
+  if (ma < -maxMa) ma = -maxMa;
+  return fabsf(ma) < deadbandMa ? 0 : ma;
+}
+
 float acsZeroRatio(float outPinMv, float outRatio, float supplyMv) {
   return outPinMv / outRatio / supplyMv;
 }
@@ -178,7 +187,7 @@ float BatteryModel::restingVolts(float volts, float milliamps) const {
 }
 
 bool BatteryModel::learnCapacity(float mah, float socChange, bool exact) {
-  if (socChange <= 0) return false;
+  if (!learning_ || socChange <= 0) return false;
   float cap = mah / (socChange / 100.0f);
   if (cap < designMah_ * kMinCapacity || cap > designMah_ * kMaxCapacity) return false;
   // A test measures it exactly; the automatic way is averaged in gently
@@ -199,7 +208,7 @@ void BatteryModel::update(float volts, float milliamps, uint32_t dtMs) {
 
   // Internal resistance, from the dip when the current jumps suddenly
   float stepMa = milliamps - lastMa_;
-  if (fabsf(stepMa) >= kMinStepMa && dtMs <= 1000) {
+  if (learning_ && fabsf(stepMa) >= kMinStepMa && dtMs <= 1000) {
     float r = -(volts - lastVolts_) / (stepMa / 1000.0f);
     if (r > 0.005f && r < 2.0f) {
       resistance_ = resistance_ > 0 ? resistance_ * 0.8f + r * 0.2f : r;

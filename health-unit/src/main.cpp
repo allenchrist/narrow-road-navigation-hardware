@@ -53,6 +53,7 @@ bool supplyMeasured = false;
 bool currentOk = false;   // the ACS712 answers sensibly
 bool zeroSaved = false;   // its 0 A point was measured (zero command, or with no battery)
 float zeroOutMv = 0;      // ACS712 OUT at 0 A, in mV: also shows its supply (twice this)
+float potZeroMv = 1650;   // with the potentiometer: its position (mV at the pin) that means 0 A
 float rawMa = 0;          // the ACS712's reading before checking it can be trusted
 float outMv = 0;          // ACS712 OUT at the pin, steadied
 // The last few OUT readings: the middle one is used, so a single noisy
@@ -89,12 +90,15 @@ void loadSettings() {
   zeroSaved = prefs.isKey("izero");
   currentCal.zeroRatio = prefs.getFloat("izero", 0.5f);
   zeroOutMv = prefs.getFloat("izmv", 0);
+  potZeroMv = prefs.getFloat("pzero", 1650);
   currentCal.trim = prefs.getFloat("itrim", 1.0f);
   currentCal.direction = prefs.getFloat("idir", 1.0f) < 0 ? -1.0f : 1.0f;
   int cells = prefs.getInt("cells", BATTERY_CELLS);
   float mah = prefs.getFloat("mah", BATTERY_MAH);
   battery.configure(cells, mah);
   battery.restore(prefs.getFloat("capmah", 0), prefs.getFloat("rint", 0));
+  // The knob's current isn't the battery's own: SOH and resistance aren't learnt from it
+  battery.allowLearning(!CURRENT_FROM_POT);
 }
 
 void saveLearnt() {
@@ -157,14 +161,21 @@ void updateBattery() {
 
   batteryVolts = vsense.ok() ? batteryVoltsFromPin(vsense.millivolts(), VSENSE_RATIO, vTrim) : 0;
 
-  supplyMv = acsSupplyMv(ACS_VCC_PIN >= 0 && acsVcc.ok() ? acsVcc.millivolts() : 0, ACS_VCC_RATIO,
-                         &supplyMeasured);
   if (acsOut.ok()) {
     outReadings[outNext] = acsOut.millivolts();
     outNext = (outNext + 1) % kOutKeep;
     if (outCount < kOutKeep) outCount++;
     outMv = medianOf(outReadings, outCount);
   }
+#if CURRENT_FROM_POT
+  // The potentiometer gives the current: middle = 0 A
+  rawMa = acsOut.ok() ? potMilliamps(outMv, potZeroMv, POT_SPAN_MV, POT_MAX_MA, currentCal, ACS_DEADBAND_MA) : 0;
+  currentOk = acsOut.ok();
+  zeroSaved = true;
+  batteryMa = currentOk ? rawMa : 0;
+#else
+  supplyMv = acsSupplyMv(ACS_VCC_PIN >= 0 && acsVcc.ok() ? acsVcc.millivolts() : 0, ACS_VCC_RATIO,
+                         &supplyMeasured);
   // Supply not measured: the 0 A reading shows it (the ACS712 gives half its
   // supply at 0 A), so the amps-per-millivolt stays right on USB (4.7 V) too
   activeCal = currentCal;
@@ -217,6 +228,7 @@ void updateBattery() {
   } else {
     negativeMs = 0;
   }
+#endif
 
   // Below a volt there's no battery connected: don't invent a charge
   if (batteryVolts > 1.0f) battery.update(batteryVolts, batteryMa, dt);
@@ -334,12 +346,16 @@ void printReadings(const char *tag) {
   } else {
     Serial.print(" | current: ACS712 missing");
   }
+#if CURRENT_FROM_POT
+  if (strcmp(tag, "Watch") == 0) Serial.printf(" | knob %.0f mV, 0 A at %.0f mV", outMv, potZeroMv);
+#else
   if (strcmp(tag, "Watch") == 0) {
     // What the ACS712 gives, against its 0 A point: shows a zero that's off
     Serial.printf(" | OUT %.0f mV, 0 A at %.0f mV", outMv / ACS_OUT_RATIO, activeCal.zeroRatio * supplyMv);
   }
   Serial.printf(" | 5V rail %.2f V%s", supplyMv / 1000.0f,
                 supplyMeasured ? "" : zeroOutMv > 0 ? " (from the 0 A reading)" : " (taken as 5.0)");
+#endif
 
   if (strcmp(tag, "Status") == 0) {
     Serial.printf(" | Wi-Fi: %s", WiFi.status() == WL_CONNECTED ? "connected" : "not connected");
@@ -362,6 +378,7 @@ void printHelp() {
   Serial.println("  Current (ACS712)");
   Serial.println("    zero        no current is flowing through the ACS712 now: remember its zero");
   Serial.println("                (also set by itself when the battery is unplugged for 3 seconds)");
+  Serial.println("                with the potentiometer (CURRENT_FROM_POT 1): the knob's position now is 0 A");
   Serial.println("    ical 0.50   a multimeter in series shows 0.50 A: correct the ACS712");
   Serial.println("    iflip       discharging shows as negative: swap the direction");
   Serial.println("  Health");
@@ -419,6 +436,20 @@ void calibrateVoltage(const String &arg) {
 }
 
 void zeroCurrent() {
+#if CURRENT_FROM_POT
+  if (!acsOut.ok()) {
+    Serial.println("[Current] No reading from the potentiometer yet: check its middle leg is on VN");
+    return;
+  }
+  if (outMv < 500 || outMv > 2800) {
+    Serial.printf("[Current] The knob is at %.0f mV, near an end: turn it to the middle, then type zero\n", outMv);
+    return;
+  }
+  potZeroMv = outMv;
+  prefs.putFloat("pzero", potZeroMv);
+  Serial.printf("[Current] Saved: the knob's position now (%.0f mV) is 0 A\n", potZeroMv);
+  return;
+#endif
   if (!acsOut.ok() || !acsLooksConnected(outMv, ACS_OUT_RATIO, supplyMv)) {
     Serial.println("[Current] The ACS712 doesn't answer: check its VCC (5V rail), GND and the");
     Serial.println("          two 10k resistors on OUT, then try again");
@@ -546,6 +577,9 @@ void runCommand(String cmd) {
       battery.cancelCapacityTest();
       lastTest = BatteryModel::TestState::Idle;
       Serial.println("[Health] Capacity test cancelled");
+    } else if (CURRENT_FROM_POT) {
+      Serial.println("[Health] The capacity test needs the battery's real current: set CURRENT_FROM_POT");
+      Serial.println("         to 0 in config.h and use the ACS712");
     } else if (!currentOk) {
       Serial.println("[Health] The capacity test needs the ACS712 working");
     } else if (!battery.startCapacityTest(CELL_CUTOFF_V)) {
@@ -571,6 +605,7 @@ void runCommand(String cmd) {
     currentCal = CurrentCalibration();
     zeroSaved = false;
     zeroOutMv = 0;
+    potZeroMv = 1650;
     battery.configure(BATTERY_CELLS, BATTERY_MAH);
     battery.forgetLearnt();
     Serial.println("[Settings] Cleared");
@@ -609,9 +644,15 @@ void setup() {
 
   water.begin(WATER_SIGNAL_PIN, WATER_POWER_PIN);
   vsense.begin(VSENSE_PIN, 250, 16);
-  acsOut.begin(ACS_OUT_PIN, 100, 64);  // the ACS712 is noisy: average more, more often
-  if (ACS_VCC_PIN >= 0) acsVcc.begin(ACS_VCC_PIN, 500, 16);
-  if (!zeroSaved && ACS_VCC_PIN < 0) {
+  // The current: the ACS712 on D32, or the potentiometer on VN in its place
+  acsOut.begin(CURRENT_FROM_POT ? POT_PIN : ACS_OUT_PIN, 100, 64);  // average more, more often
+#if CURRENT_FROM_POT
+  Serial.printf("[Current] From the potentiometer on VN: middle = 0 A, right = discharging up to %.1f A,\n",
+                POT_MAX_MA / 1000.0f);
+  Serial.println("          left = charging. Type zero to make the knob's position now 0 A");
+#endif
+  if (!CURRENT_FROM_POT && ACS_VCC_PIN >= 0) acsVcc.begin(ACS_VCC_PIN, 500, 16);
+  if (!CURRENT_FROM_POT && !zeroSaved && ACS_VCC_PIN < 0) {
     Serial.println("[Current] The ACS712's 0 A point isn't set yet: type zero with no current flowing,");
     Serial.println("          or unplug the battery for 3 seconds. Until then SOC uses the voltage only");
   }
@@ -632,7 +673,7 @@ void loop() {
   water.update();
   vsense.update();
   acsOut.update();
-  if (ACS_VCC_PIN >= 0) acsVcc.update();
+  if (!CURRENT_FROM_POT && ACS_VCC_PIN >= 0) acsVcc.update();
   updateBattery();
 
   bool wifiUp = WiFi.status() == WL_CONNECTED;

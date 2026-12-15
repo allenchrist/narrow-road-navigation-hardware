@@ -24,6 +24,16 @@
 // Wired? Put 36 (VP) or 39 (VN) here.
 #define ACS_VCC_PIN -1
 
+// ── Current input: the ACS712, or a potentiometer in its place ─────────────
+// 1: a potentiometer on VN gives the current: its outer legs on 3.3 V and
+//    GND, its middle leg on VN (GPIO39). Middle position = 0 A, turned right
+//    = discharging, up to POT_MAX_MA at the end; turned left = charging.
+// 0: the ACS712 on D32 (above).
+#define CURRENT_FROM_POT 1
+#define POT_PIN 39             // potentiometer middle leg -> VN (left side)
+#define POT_MAX_MA 2000        // the current at either end of the knob
+#define POT_SPAN_MV 1500       // from the middle to the end, at the pin (the ESP32 reads up to about 3.1 V)
+
 // ── Battery voltage sensor ──────────────────────────────────────────────────
 #define VSENSE_RATIO 5.0f    // the voltage sensor's 30k + 7.5k divider: battery = pin x 5
 // With this divider the ESP32 reads up to about 12.5 V well: enough for

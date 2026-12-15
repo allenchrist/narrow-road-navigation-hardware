@@ -40,8 +40,30 @@ void testSupplyFromZero() {
   check(near(acsMilliamps(outPin, 0.5f, supply, 185, cal, 40), 800, 2), "acs: 0.8 A reads right on a 4.7 V supply");
 }
 
+void testPotCurrent() {
+  CurrentCalibration cal;
+  check(near(potMilliamps(1650, 1650, 1500, 2000, cal, 40), 0, 0.1f), "pot: middle is 0 A");
+  check(near(potMilliamps(3150, 1650, 1500, 2000, cal, 40), 2000, 1), "pot: right end is 2 A discharging");
+  check(near(potMilliamps(900, 1650, 1500, 2000, cal, 40), -1000, 1), "pot: half left is 1 A charging");
+  check(near(potMilliamps(3300, 1650, 1500, 2000, cal, 40), 2000, 1), "pot: past the end stays at 2 A");
+  check(near(potMilliamps(1670, 1650, 1500, 2000, cal, 40), 0, 0.1f), "pot: a wobble near the middle is 0 A");
+  cal.direction = -1;
+  check(near(potMilliamps(2400, 1650, 1500, 2000, cal, 40), -1000, 1), "pot: iflip turns it round");
+
+  // With learning off, a knob current that doesn't match the voltage can't change SOH
+  BatteryModel b;
+  b.configure(3, 3000);
+  b.allowLearning(false);
+  float v = 3 * cellVoltsAt(80);
+  for (int i = 0; i < 4 * 600; i++) b.update(v, 50, 250);           // rest at 80 %
+  for (int i = 0; i < 4 * 1800; i++) b.update(v - 0.0002f * i, 1500, 250);  // "1.5 A" for 30 min
+  for (int i = 0; i < 4 * 600; i++) b.update(3 * cellVoltsAt(50), 50, 250);  // rest at 50 %
+  check(!b.sohMeasured() && near(b.soh(), 100, 0.01f), "pot: SOH isn't learnt from the knob");
+}
+
 int main() {
   testSupplyFromZero();
+  testPotCurrent();
   // Median ignores wild readings
   float readings[] = {1201, 1203, 3100, 1202, 40};
   check(near(medianOf(readings, 5), 1202, 0.001f), "median: ignores the two wild readings");

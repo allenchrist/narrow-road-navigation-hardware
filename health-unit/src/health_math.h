@@ -67,6 +67,13 @@ float acsSupplyFromZero(float zeroOutMv);
 float acsMilliamps(float outPinMv, float outRatio, float supplyMv, float mvPerAmp,
                    const CurrentCalibration &cal, float deadbandMa);
 
+// Milliamps from a potentiometer standing in for the current sensor: pinMv
+// at its middle leg, zeroMv the position that means 0 A, spanMv from there
+// to the end of the knob, which means maxMa. cal's trim and direction apply
+// as for the ACS712. Limited to maxMa either way; within deadbandMa of 0 is 0.
+float potMilliamps(float pinMv, float zeroMv, float spanMv, float maxMa, const CurrentCalibration &cal,
+                   float deadbandMa);
+
 // The zero ratio to save when no current flows: OUT / supply
 float acsZeroRatio(float outPinMv, float outRatio, float supplyMv);
 
@@ -112,6 +119,9 @@ class BatteryModel {
   // Values learnt before, from flash. 0 for "not learnt yet".
   void restore(float learntMah, float resistanceOhm);
   void forgetLearnt();  // back to an assumed SOH of 100 %
+  // false: don't learn capacity (SOH) or resistance, for when the current
+  // isn't measured from the battery itself (a potentiometer stands in)
+  void allowLearning(bool allow) { learning_ = allow; }
 
   // volts: the whole pack. milliamps: positive while discharging.
   void update(float volts, float milliamps, uint32_t dtMs);
@@ -151,6 +161,7 @@ class BatteryModel {
   float learntMah_ = 0;
   float resistance_ = 0;
   bool learnt_ = false;
+  bool learning_ = true;
 
   bool started_ = false;
   float soc_ = 0;

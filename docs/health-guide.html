@@ -204,7 +204,7 @@ html { scroll-behavior: smooth; }
 <header class="intro">
   <div class="eyebrow">Narrow Road Navigation · health unit</div>
   <h1>Building the health unit: fuel level and battery readings</h1>
-  <p>A second ESP32 that measures how full a demo tank is (with a water level sensor) and how much charge the battery has (with a voltage sensor and an ACS712 current sensor: its state of charge, SOC, and state of health, SOH), and sends both to the car screen over the hotspot. Every step, in order, for someone who's never wired anything before.</p>
+  <p>A second ESP32 that measures how full a demo tank is (with a water level sensor) and how much charge the battery has (with a voltage sensor, and the current from a potentiometer standing in for the ACS712 current sensor: its state of charge, SOC, and state of health, SOH), and sends both to the car screen over the hotspot. Every step, in order, for someone who's never wired anything before.</p>
   <p>Tick each step as you finish it; your ticks are remembered in this browser. If a step doesn't turn out as described, stop there and send the message or a photo to Claude. The main unit (GPS and compass) has <a href="build-guide.html">its own guide</a>, and keeps working exactly as before.</p>
 </header>
 
@@ -215,8 +215,9 @@ html { scroll-behavior: smooth; }
     <div class="card"><h4>Second ESP32 DevKit <span class="tag">gets the code</span></h4><p>The same kind of board as the main unit, but a separate one. It reads the sensors, works out fuel % and battery %, and sends them over Wi-Fi once a second.</p></div>
     <div class="card"><h4>Water level sensor <span class="tag no">no code</span></h4><p>The red strip marked <b>Water Sensor</b>, with silver stripes and 3 pins (<code>S + −</code>). The deeper the stripes are in water, the higher the voltage on its S pin. This is the fuel's <b>analog input</b>.</p></div>
     <div class="card"><h4>Voltage sensor <span class="tag no">no code</span></h4><p>The small blue board marked <b>Voltage Sensor</b>, with a blue screw terminal (<code>VCC GND</code>) and 3 pins (<code>− + S</code>). It gives the ESP32 a fifth of the battery's voltage. This is the battery's <b>analog input</b>.</p></div>
-    <div class="card"><h4>ACS712 current sensor (5 A) <span class="tag no">no code</span></h4><p>The small board with the black <b>ACS712</b> chip, a blue screw terminal (<code>IP+ IP−</code>) and 3 pins (<code>VCC OUT GND</code>). Put in the battery's + wire, it measures how much current flows, so the ESP32 can count the charge used, the time left, and how healthy the battery is. It needs <b>5 V</b>, not 3.3 V.</p></div>
-    <div class="card"><h4>5 × 10 kΩ resistors <span class="tag no">no code</span></h4><p>Colour bands <b>brown · black · orange · gold</b>. Two halve the ACS712's output for the ESP32; three let the ESP32 measure the ACS712's 5 V supply, so its readings stay right on USB and on the battery.</p></div>
+    <div class="card"><h4>Potentiometer (10 kΩ) <span class="tag">current setup</span></h4><p>A knob with 3 legs. It <b>stands in for the ACS712</b>: its middle leg gives the ESP32 a voltage that sets the current. <b>Middle = 0 A</b>, turned right = discharging (up to 2 A at the end), turned left = charging. Anything from 5 kΩ to 100 kΩ works. Uses <b>3.3 V</b>, never 5 V.</p></div>
+    <div class="card"><h4>ACS712 current sensor (5 A) <span class="tag no">when it's fixed</span></h4><p>The small board with the black <b>ACS712</b> chip, a blue screw terminal (<code>IP+ IP−</code>) and 3 pins (<code>VCC OUT GND</code>). Put in the battery's + wire, it measures how much current flows, so the ESP32 can count the charge used, the time left, and how healthy the battery is. It needs <b>5 V</b>, not 3.3 V.</p></div>
+    <div class="card"><h4>5 × 10 kΩ resistors <span class="tag no">no code</span></h4><p>Colour bands <b>brown · black · orange · gold</b>. Only with the ACS712: two halve its output for the ESP32. The other three (on VP) are optional: without them, <code>zero</code> works out the ACS712's supply from its 0 A reading.</p></div>
     <div class="card"><h4>Buck converter <span class="tag no">later</span></h4><p>Turns the battery's higher voltage down to 5 V for the ESP32. Only needed once you run on the battery (stage 10). It must be set with a multimeter first.</p></div>
     <div class="card"><h4>Demo tank <span class="tag no">no code</span></h4><p>A drinking glass or small bottle of <b>water</b>. The sensor only measures along its stripes (about 4 cm), so "full" is water at the top of the stripes. Never a real fuel tank: see <a href="#safety">Safety</a>.</p></div>
     <div class="card"><h4>4 × 18650 cells <span class="tag no">later</span></h4><p>You'll use <b>3</b> in series; the 4th is a spare. Leave them in the bag until stage 10. Everything before that runs from the laptop's USB.</p></div>
@@ -340,8 +341,8 @@ html { scroll-behavior: smooth; }
       <circle cx="599" cy="321" r="8" fill="#c8ccc9" stroke="#6b726e"/>
       <text x="645" y="290" class="svg-muted">VCC and GND screws:</text>
       <text x="645" y="306" class="svg-muted">the battery, stage 10</text>
-      <text x="420" y="420" class="svg-label">The ACS712 and its resistors use</text>
-      <text x="420" y="440" class="svg-label">VP, D32, GND and VIN on the left:</text>
+      <text x="420" y="420" class="svg-label">The potentiometer uses VN (left)</text>
+      <text x="420" y="440" class="svg-label">and the 3.3 V and − rails:</text>
       <text x="420" y="460" class="svg-muted">see the second picture, below</text>
       <g id="modpins"></g>
       <g id="wires"></g>
@@ -350,7 +351,54 @@ html { scroll-behavior: smooth; }
     <figcaption>Wire colours match the table below. A wire drawn across a rail or another wire just passes over it; it only connects where it ends in a dot. The voltage sensor's screws and its + pin stay empty for now.</figcaption>
   </figure>
 
-  <h3>The current sensor: ACS712 and 5 resistors</h3>
+  <h3>The current: a potentiometer (the current setup)</h3>
+  <p>The potentiometer stands in for the ACS712, so you don't need wires 8 to 17 below. It uses the <b>right-hand rails</b>: the 3.3 V + rail and the − rail from wires 1 and 2. <b>Never the left 5 V rail:</b> the ESP32's pins take at most 3.3 V.</p>
+  <figure class="figure">
+    <svg viewBox="0 0 900 340" role="img" aria-label="Potentiometer wiring: one outer leg to the minus rail, the other outer leg to the 3.3 volt plus rail, the middle leg to the ESP32's VN pin">
+      <rect x="230" y="30" width="460" height="16" rx="5" class="rail-m"/>
+      <text x="236" y="22" class="svg-muted">− rail, right side of the breadboard (ground, wire 2)</text>
+      <rect x="230" y="286" width="460" height="16" rx="5" class="rail-p"/>
+      <text x="236" y="324" class="svg-muted">+ rail, right side: 3.3 V from 3V3 (wire 1), not the 5 V rail!</text>
+      <!-- Potentiometer -->
+      <rect x="30" y="80" width="190" height="180" rx="8" class="mod-teal"/>
+      <text x="118" y="100" text-anchor="middle" class="mod-text" style="font-size:14px;font-weight:600">Potentiometer</text>
+      <circle cx="95" cy="170" r="38" fill="#0d5560" stroke="#7fd0d8" stroke-width="2"/>
+      <line x1="95" y1="170" x2="95" y2="140" stroke="#ffffff" stroke-width="4" stroke-linecap="round"/>
+      <text x="95" y="228" text-anchor="middle" class="mod-text" style="font-size:11px">middle = 0 A</text>
+      <circle cx="220" cy="120" r="5.5" class="pin"/><text x="208" y="124" text-anchor="end" class="mod-text">leg 1</text>
+      <circle cx="220" cy="170" r="5.5" class="pin"/><text x="208" y="174" text-anchor="end" class="mod-text">middle</text>
+      <circle cx="220" cy="220" r="5.5" class="pin"/><text x="208" y="224" text-anchor="end" class="mod-text">leg 3</text>
+      <!-- ESP32, left side -->
+      <rect x="700" y="60" width="180" height="200" rx="10" class="pcb"/>
+      <text x="790" y="120" text-anchor="middle" class="pcb-text" style="font-size:14px">ESP32</text>
+      <text x="790" y="138" text-anchor="middle" class="pcb-dim">left-side pins</text>
+      <circle cx="714" cy="170" r="5.5" class="pin"/><text x="728" y="174" class="pcb-text" font-weight="600">VN</text>
+      <text x="728" y="210" class="pcb-dim">3rd pin from</text>
+      <text x="728" y="226" class="pcb-dim">the top, left</text>
+      <path d="M220 120 H262 V38" class="wire-edge"/><path d="M220 120 H262 V38" class="wire-core" style="stroke: var(--w-gnd)"/>
+      <path d="M220 220 H246 V294" class="wire-edge"/><path d="M220 220 H246 V294" class="wire-core" style="stroke: var(--w-3v3)"/>
+      <path d="M220 170 H714" class="wire-edge"/><path d="M220 170 H714" class="wire-core" style="stroke: var(--w-acs)"/>
+      <circle cx="220" cy="120" r="4.5" class="end" style="fill: var(--w-gnd)"/>
+      <circle cx="262" cy="38" r="4.5" class="end" style="fill: var(--w-gnd)"/>
+      <circle cx="220" cy="220" r="4.5" class="end" style="fill: var(--w-3v3)"/>
+      <circle cx="246" cy="294" r="4.5" class="end" style="fill: var(--w-3v3)"/>
+      <circle cx="220" cy="170" r="4.5" class="end" style="fill: var(--w-acs)"/>
+      <circle cx="714" cy="170" r="4.5" class="end" style="fill: var(--w-acs)"/>
+      <text x="420" y="160" class="svg-muted">the current reading</text>
+    </svg>
+    <figcaption>The two outer legs go to 3.3 V and ground, so the middle leg gives the ESP32 anything from 0 to 3.3 V as you turn the knob. Halfway is 0 A. If turning right shows charging instead of discharging, swap legs 1 and 3, or type <code>iflip</code>.</figcaption>
+  </figure>
+  <div class="table-box"><table>
+    <thead><tr><th>#</th><th>From</th><th>To</th><th>Colour</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td class="num">P1</td><td>Potentiometer <b>leg 1</b> (an outer leg)</td><td><b>− rail</b> (right side)</td><td><span class="wire" style="--c: var(--w-gnd)">black</span></td><td>One end of the knob is 0 V</td></tr>
+      <tr><td class="num">P2</td><td>Potentiometer <b>leg 3</b> (the other outer leg)</td><td><b>+ rail</b> (right side, 3.3 V)</td><td><span class="wire" style="--c: var(--w-3v3)">red</span></td><td>The other end is 3.3 V</td></tr>
+      <tr><td class="num">P3</td><td>Potentiometer <b>middle leg</b></td><td>ESP32 <b>VN</b> (left side)</td><td><span class="wire" style="--c: var(--w-acs)">yellow</span></td><td>The current reading</td></tr>
+    </tbody>
+  </table></div>
+  <p class="figcap">This is set in <code>config.h</code> by <code>#define CURRENT_FROM_POT 1</code>. To use the ACS712 instead, set it to 0 and follow the next part.</p>
+
+  <h3>The current sensor: ACS712 and 5 resistors <span class="tag no">only with CURRENT_FROM_POT 0</span></h3>
   <p>The ACS712 needs <b>5 V</b>, so the breadboard's <b>left-hand</b> rails become a 5 V rail (from the ESP32's <code>VIN</code>) and a ground rail (from the left <code>GND</code>). <b>Never join the left + rail (5 V) to the right + rail (3.3 V).</b></p>
   <figure class="figure">
     <svg viewBox="0 0 900 430" role="img" aria-label="ACS712 wiring: VCC to the left plus rail, which is 5 volts from VIN; GND to the left minus rail; OUT through a 10 kilohm resistor to a row joined to D32 and, through another 10 kilohm resistor, to ground; a 20 kilohm resistor from the 5 volt rail to a row joined to VP and, through 10 kilohms, to ground">
@@ -425,7 +473,7 @@ html { scroll-behavior: smooth; }
       <text x="604" y="284" class="svg-text" font-weight="600">20 kΩ <tspan class="svg-muted">R3</tspan></text>
       <text x="604" y="300" class="svg-muted">(two 10 kΩ)</text>
     </svg>
-    <figcaption>R1 and R2 halve the ACS712's output (2.5 V at 0 A becomes 1.25 V) so the ESP32 reads it well. R3 and R4 give VP a third of the 5 V rail, so the ESP32 knows the supply, which moves the ACS712's zero. The D32 wire just passes over R3's wire.</figcaption>
+    <figcaption>R1 and R2 halve the ACS712's output (2.5 V at 0 A becomes 1.25 V) so the ESP32 reads it well. R3 and R4 give VP a third of the 5 V rail, so the ESP32 knows the supply, which moves the ACS712's zero. The D32 wire just passes over R3's wire. <b>R3, R4 and the VP wire are optional:</b> fit them and set <code>ACS_VCC_PIN</code> to 36 in <code>config.h</code>; leave them out and <code>zero</code> works out the supply from the ACS712's 0 A reading.</figcaption>
   </figure>
 
   <div class="table-box"><table>
@@ -448,7 +496,8 @@ html { scroll-behavior: smooth; }
   <h3>Where to place each board</h3>
   <ol class="steps">
     <li><input type="checkbox" id="h-place-esp"><div><b>ESP32 across the middle gap, at one end of the breadboard.</b> Press down on both ends, not on the metal can. Its right side (<code>3V3</code>) uses the right-hand rails; its left side (<code>VIN</code>) uses the left-hand rails.</div></li>
-    <li><input type="checkbox" id="h-place-acs"><div><b>ACS712 and the 5 resistors on the left half,</b> near the left rails, each ACS712 pin in a different numbered row, the screw terminal facing out.</div></li>
+    <li><input type="checkbox" id="h-place-pot"><div><b>Potentiometer in the breadboard,</b> its 3 legs in 3 different numbered rows, near the right-hand rails, the knob facing you.</div></li>
+    <li><input type="checkbox" id="h-place-acs"><div><b>Only with the ACS712: it and its resistors on the left half,</b> near the left rails, each ACS712 pin in a different numbered row, the screw terminal facing out.</div></li>
     <li><input type="checkbox" id="h-place-vs"><div><b>Voltage sensor in the breadboard too,</b> each of its 3 pins in a different numbered row, with its screw terminal facing out so you can reach the screws later.</div></li>
     <li><input type="checkbox" id="h-place-water"><div><b>Water sensor on long female-to-male jumpers,</b> not in the breadboard. It has to stand in the tank later, so give it wires long enough to reach: slide the female ends onto its 3 pins.</div></li>
   </ol>
@@ -472,9 +521,10 @@ html { scroll-behavior: smooth; }
   <h3>Check before power</h3>
   <ol class="steps">
     <li><input type="checkbox" id="h-check-short"><div><b>No wire joins a + rail to a − rail,</b> and nothing goes into the same row as both 3V3 and GND, or VIN and GND.</div></li>
-    <li><input type="checkbox" id="h-check-rails"><div><b>The left + rail (5 V) and the right + rail (3.3 V) are not joined.</b> The ACS712's VCC is on the left (5 V) one; the water and voltage sensors use the right one.</div></li>
+    <li><input type="checkbox" id="h-check-rails"><div><b>The left + rail (5 V) and the right + rail (3.3 V) are not joined.</b> The ACS712's VCC is on the left (5 V) one; the water and voltage sensors and the <b>potentiometer</b> use the right (3.3 V) one.</div></li>
+    <li><input type="checkbox" id="h-check-pot"><div><b>The potentiometer's outer legs go to the 3.3 V + rail and the − rail, its middle leg to VN.</b> Not to the 5 V rail.</div></li>
     <li><input type="checkbox" id="h-check-swap"><div><b>+ and − aren't swapped</b> on any sensor. Read the printed labels again: this caused the GPS short circuit last time.</div></li>
-    <li><input type="checkbox" id="h-check-i2c"><div><b>Water + to D33, water S to D34, voltage S to D35, row A to D32, row B to VP</b> (all on the left side).</div></li>
+    <li><input type="checkbox" id="h-check-i2c"><div><b>Water + to D33, water S to D34, voltage S to D35, potentiometer middle to VN</b> (all on the left side). With the ACS712 instead: row A to D32 (and row B to VP if fitted).</div></li>
     <li><input type="checkbox" id="h-check-vplus"><div><b>Nothing is on the voltage sensor's + pin or its two screws.</b></div></li>
     <li><input type="checkbox" id="h-check-firm"><div><b>Tug each wire gently.</b> None comes out.</div></li>
     <li><input type="checkbox" id="h-check-nobatt"><div><b>Nothing is in the ACS712's IP+ / IP− screws,</b> and no battery is anywhere near. Power comes from USB only.</div></li>
@@ -494,7 +544,8 @@ html { scroll-behavior: smooth; }
       <p>Save with <kbd>Ctrl</kbd> + <kbd>S</kbd>. The health unit needs no account: it never talks to the server. This file never goes to GitHub.</p></div></li>
   </ol>
   <div class="callout"><strong>Nothing to change in config.h</strong>
-    <p><code>health-unit/include/config.h</code> already has the pins above, and starts the battery at 3 cells in series, 3000 mAh. You'll change those by typing commands in stage 10, not by editing files.</p></div>
+    <p><code>health-unit/include/config.h</code> already has the pins above, and starts the battery at 3 cells in series, 3000 mAh. You'll change those by typing commands in stage 10, not by editing files.</p>
+    <p>The current comes from the potentiometer: <code>#define CURRENT_FROM_POT 1</code>. When the ACS712 is wired properly, set it to <code>0</code> and Upload again. <code>ACS_VCC_PIN</code> is <code>-1</code> (VP not wired); set it to <code>36</code> only if you fit R3, R4 and the VP wire.</p></div>
 </section>
 
 <!-- 6 -->
@@ -519,21 +570,23 @@ html { scroll-behavior: smooth; }
 [Tank] levels: 0% -, 25% -, 50% -, 75% -, 100% - | not calibrated: type point 0 ... point 100
 [Battery] 3 cells in series, 3000 mAh when new, voltage trim 1.000
 [Current] ACS712 zero 0.5000 of its supply, sensitivity trim 1.000
+[Current] From the potentiometer on VN: middle = 0 A, right = discharging up to 2.0 A,
+          left = charging. Type zero to make the knob's position now 0 A
 Type help for the tank and battery commands
 [Wi-Fi] Connected, address 10.40.78.70; sending to the screen on port 4210
-[Status] fuel: 142 mV | battery: no battery (0.71 V) | current: 0 mA, 0.00 W | 5V rail 4.72 V | Wi-Fi: connected</code></pre>
+[Status] fuel: 142 mV | battery: no battery (0.71 V) | current: 0 mA, 0.00 W | Wi-Fi: connected</code></pre>
   <p>A <b>[Status]</b> line comes every 5 seconds. Here's what each part means:</p>
   <div class="table-box"><table>
     <thead><tr><th>You see</th><th>Meaning</th><th>If it's wrong</th></tr></thead>
     <tbody>
       <tr><td class="mono">fuel: 142 mV</td><td>Dry, the water sensor reads "zero": the ESP32 can't read below about 0.14 V. Touch the stripes with a wet finger: the number jumps up (to several hundred mV or more), then falls when you take it away</td><td>Stays near 0 even when wet: check wires 3–5; is + on D33 and S on D34? Jumps about at random while dry: S is loose</td></tr>
       <tr><td class="mono">no battery (0.71 V)</td><td>Correct for now: the voltage sensor's screws are empty. 0.71 V is the same 0.14 V "zero" × 5; anything under 1 V counts as no battery</td><td>A few volts that wander with nothing on the screws: wire 6 or 7 is loose, or S isn't on D35</td></tr>
-      <tr><td class="mono">current: 0 mA</td><td>The ACS712 answers, and nothing flows through it. A few mA either way is normal before stage 10's <code>zero</code></td><td><span class="mono">ACS712 missing</span>: check wires 10–14: VCC on the <b>5 V</b> rail, GND, R1, R2 and row A to D32</td></tr>
-      <tr><td class="mono">5V rail 4.72 V</td><td>The ESP32 measures the ACS712's supply. About 4.6–4.8 V on USB, 5.0 V on the buck converter</td><td><span class="mono">(not measured)</span>: check R3 (two 10 kΩ), R4 and row B to VP. It still works, but the zero moves when you change from USB to the battery</td></tr>
+      <tr><td class="mono">current: 0 mA</td><td>The knob is in the middle. Turn it right: the current rises (up to 2000 mA); left: it goes negative, "charging". Turn it back to the middle and type <code>zero</code> so that position is exactly 0 A</td><td>Stays at 0 whatever you do: wire P3 isn't on VN, or P1 / P2 aren't on the rails. Goes the wrong way: swap legs 1 and 3, or type <code>iflip</code></td></tr>
+      <tr><td class="mono">5V rail 4.72 V</td><td>Only with the ACS712 (<code>CURRENT_FROM_POT 0</code>): the ACS712's supply, about 4.6–4.8 V on USB, 5.0 V on the buck converter</td><td><span class="mono">(taken as 5.0)</span>: type <code>zero</code> with no current, and it works out the supply. With the ACS712, <span class="mono">ACS712 missing</span> means: check wires 10–14</td></tr>
       <tr><td class="mono">Wi-Fi: connected</td><td>It's on the hotspot and sending</td><td><span class="mono">not connected</span>: hotspot on? Name and password in <code>secrets.h</code> exact? Did you Upload again after saving it?</td></tr>
     </tbody>
   </table></div>
-  <p>To watch the numbers live, type <code>watch</code> and press <kbd>Enter</kbd>: 5 lines a second. Press <kbd>Enter</kbd> again to stop. <code>help</code> lists every command.</p>
+  <p>To watch the numbers live, type <code>watch</code> and press <kbd>Enter</kbd>: 5 lines a second. It also shows the knob's reading, such as <code>knob 1652 mV, 0 A at 1650 mV</code>. Press <kbd>Enter</kbd> again to stop. <code>help</code> lists every command.</p>
 </section>
 
 <!-- 8 -->
@@ -616,6 +669,9 @@ Battery: not connected</code></pre>
   <div class="stage-head"><span class="stage-no">10</span><h2>Add the battery (later)</h2><span class="time">30 minutes, with a multimeter</span></div>
   <div class="callout warn"><strong>Only with a multimeter, a battery holder, and the USB unplugged</strong>
     <p>Li-ion cells can deliver a lot of current. A short across a cell melts wires and can start a fire. Never solder or tape wires to cells; always use a holder.</p></div>
+
+  <div class="callout"><strong>With the potentiometer (the current setup)</strong>
+    <p>There's no ACS712 in the battery's + wire: battery + goes straight to the buck's <b>IN+</b> (and the voltage sensor's VCC screw). Skip the ACS712's <code>zero</code> step and the <code>ical</code> step. Instead, turn the knob to the middle and type <code>zero</code>. The voltage, <code>vcal</code> and SOC work exactly as described.</p></div>
 
   <h3>How to join the cells: 3 in series</h3>
   <div class="table-box"><table>
@@ -718,6 +774,9 @@ Battery: not connected</code></pre>
     <div class="card"><h4>SOH: how healthy it is <span class="tag">small line under</span></h4><p>How much it holds when full <b>today</b>, against when it was new. <code>SOH 96%</code>: these cells now hold 96 % of their 3000 mAh, so 2880 mAh. Below 80 % it turns amber: time for new cells.</p></div>
   </div>
 
+  <div class="callout warn"><strong>With the potentiometer, SOH isn't learnt</strong>
+    <p>SOH compares the charge that really flowed out of the battery with how far its real voltage dropped. The knob's current isn't the battery's own, so anything learnt from it would be meaningless. With <code>CURRENT_FROM_POT 1</code> the unit keeps SOH as it was (<code>~100%</code>, or a figure learnt earlier with the ACS712), and <code>captest</code> asks for the ACS712. SOC still uses the knob's current, so turning it right makes the battery % fall faster.</p></div>
+
   <h3>How it learns SOH</h3>
   <p>A new battery starts at <code>SOH ~100%</code>: the <b>~</b> means "assumed, not measured yet". It replaces that with a real figure in one of two ways:</p>
   <ol class="steps">
@@ -738,7 +797,7 @@ Battery: not connected</code></pre>
       <tr><td class="mono">captest</td><td>With a full battery: measures its capacity by running it down</td></tr>
       <tr><td class="mono">sohreset</td><td>Forgets what it learnt. Use it after putting in <b>new cells</b></td></tr>
       <tr><td class="mono">mah 3000</td><td>Each cell's capacity when new (what SOH compares against). Changing it also forgets what it learnt</td></tr>
-      <tr><td class="mono">zero</td><td>No current flowing: remember the ACS712's zero</td></tr>
+      <tr><td class="mono">zero</td><td>No current flowing: remember the ACS712's zero. With the potentiometer: the knob's position now is 0 A</td></tr>
       <tr><td class="mono">ical 0.32</td><td>A multimeter in series shows 0.32 A: correct the ACS712</td></tr>
       <tr><td class="mono">iflip</td><td>Discharging shows negative: swap the direction</td></tr>
     </tbody>
@@ -766,6 +825,9 @@ Battery: not connected</code></pre>
     <tbody>
       <tr><td>The ESP32's red light goes off, or something gets warm, when a wire goes in</td><td>A short: + touching −</td><td><b>Unplug at once.</b> Check VCC and GND on each sensor by their printed labels, and which rail each wire is in</td></tr>
       <tr><td><span class="mono">current: ACS712 missing</span></td><td>No 5 V to it, or R1 / R2 / row A not connected</td><td>ACS712 VCC → <b>left + rail</b>, VIN → left + rail, GND → left − rail, OUT → R1 → row A → D32, R2 row A → left − rail</td></tr>
+      <tr><td>Current stays at 0 mA whatever you do with the knob</td><td>The potentiometer's middle leg isn't on VN, or its outer legs aren't on the rails</td><td>Middle leg → <b>VN</b>; outer legs → the right <b>+ rail (3.3 V)</b> and <b>− rail</b></td></tr>
+      <tr><td>The knob shows charging when turned right</td><td>The outer legs are the other way round</td><td>Swap legs 1 and 3, or type <code>iflip</code></td></tr>
+      <tr><td>Current isn't 0 with the knob in the middle</td><td>The knob's middle isn't exactly half</td><td>Turn it to where you want 0 A and type <code>zero</code></td></tr>
       <tr><td>Current isn't 0 with nothing connected to IP+ / IP−</td><td>The zero isn't set yet</td><td>Type <code>zero</code> with no current flowing</td></tr>
       <tr><td><span class="mono">5V rail ... (not measured)</span></td><td>R3, R4 or row B not connected</td><td>Two 10 kΩ from the left + rail to row B, one 10 kΩ from row B to the left − rail, row B → VP</td></tr>
       <tr><td>Current jumps about by a few tens of mA</td><td>The ACS712's own noise: it's made for amps</td><td>Normal. Readings under 20 mA count as 0</td></tr>
@@ -816,7 +878,7 @@ Battery: not connected</code></pre>
   // ESP32 pins: analog sensors and 5 V on the left, 3.3 V power on the right
   const left = ["EN","VP","VN","D34","D35","D32","D33","D25","D26","D27","D14","D12","D13","GND","VIN"];
   const right = ["D23","D22","TX0","RX0","D21","D19","D18","D5","TX2","RX2","D4","D2","D15","GND","3V3"];
-  const usedLeft = { VP: 1, D34: 1, D35: 1, D32: 1, D33: 1, GND: 1, VIN: 1 };
+  const usedLeft = { VN: 1, VP: 1, D34: 1, D35: 1, D32: 1, D33: 1, GND: 1, VIN: 1 };
   const usedRight = { GND: 1, "3V3": 1 };
   const ep = document.getElementById("esppins");
   const py = (i) => 140 + i * 29;
