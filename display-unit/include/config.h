@@ -58,3 +58,10 @@
 #define REAR_ZONE_WARNING_CM 100
 #define REAR_ZONE_DANGER_CM 50
 #define REAR_ZONE_STOP_CM 30
+
+// ── Turn-by-turn from the Drive Pulse app ───────────────────────────────────
+// While the app is navigating with its Navigate screen open, the phone sends
+// the next turn on LOCAL_UDP_PORT every second, and a banner across the top
+// of the Cluster page shows it. Older than this and the banner hides (the
+// app also says when it stops).
+#define NAV_FRESH_MS 4000

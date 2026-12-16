@@ -42,6 +42,12 @@ constexpr int kDialTickOut = 82, kDialTickIn = 75, kDialNumberR = 62;
 constexpr int kSideR = 48, kSideRing = 9;
 constexpr int kFuelCx = 72, kBatteryCx = LCD_WIDTH - 72, kSideCy = 140;
 
+// Turn-by-turn banner from the Drive Pulse app, across the top of the Cluster
+// page (over the clock and status), down to the top of the speed dial
+constexpr int kNavX = 6, kNavY = 3, kNavW = LCD_WIDTH - 12, kNavH = 44;
+constexpr int kNavIconSize = 40;
+constexpr uint32_t kNavFill = 0x0e5a3f, kNavEdge = 0x22a774, kNavInk = 0xffffff, kNavSoft = 0xbfe6d6;
+
 // Gear buttons: D N R, big enough to hit while driving
 constexpr int kGearX = 60, kGearY = 262, kGearW = 360, kGearH = 50, kGearGap = 12;
 constexpr int kGearBtnW = (kGearW - 2 * kGearGap) / 3;
@@ -165,6 +171,13 @@ Tile tiles[kTileCount];
 // The gear the driver has touched: D at start-up
 enum Gear { kDrive, kNeutral, kReverse, kGearCount };
 Gear gear = kDrive;
+lv_obj_t *navBanner, *navIcon, *navDist, *navText, *navLeft;
+struct NavState {
+  bool shown = false;
+  std::string turn, text;
+  int dist = -2, left = -2, minutes = -2;
+} nav;
+
 lv_obj_t *gearRow, *gearBtns[kGearCount], *gearKeys[kGearCount], *gearNames[kGearCount],
     *narrowReverseBtn, *narrowReverseZone;
 
@@ -808,6 +821,102 @@ void updatePage() {
     }
   }
   refreshOverlays();
+}
+
+// ── Turn-by-turn banner ─────────────────────────────────────────────────────
+// The turn's direction, in compass degrees from straight ahead
+float navTurnDegrees(const std::string &t) {
+  if (t == "slight_left") return -45;
+  if (t == "left") return -90;
+  if (t == "sharp_left") return -135;
+  if (t == "slight_right") return 45;
+  if (t == "right") return 90;
+  if (t == "sharp_right") return 135;
+  return 0;
+}
+
+// A stem from the bottom, bent the way to go, with an arrow head; a ring for
+// a roundabout, a U for a U-turn, a target for arriving
+void drawNavIcon(lv_event_t *e) {
+  lv_draw_ctx_t *ctx = lv_event_get_draw_ctx(e);
+  lv_area_t a;
+  lv_obj_get_coords(navIcon, &a);
+  lv_coord_t cx = (a.x1 + a.x2) / 2, cy = (a.y1 + a.y2) / 2;
+  const std::string &t = nav.turn;
+  const lv_coord_t w = 5;
+
+  if (t == "arrive") {
+    drawCircle(ctx, cx, cy, 14, kNavFill, kNavInk, 4);
+    drawCircle(ctx, cx, cy, 5, kNavInk);
+  } else if (t == "roundabout") {
+    drawCircle(ctx, cx, cy - 4, 9, kNavFill, kNavInk, 4);
+    drawLine(ctx, cx, a.y2 - 2, cx, cy + 6, kNavInk, w);
+    drawLine(ctx, cx + 6, cy - 11, cx + 13, cy - 16, kNavInk, w);
+    drawArrow(ctx, cx + 13, cy - 16, 45, 7, kNavInk);
+  } else if (t == "uturn") {
+    drawLine(ctx, cx + 8, a.y2 - 2, cx + 8, cy - 6, kNavInk, w);
+    drawLine(ctx, cx + 8, cy - 6, cx, cy - 14, kNavInk, w);
+    drawLine(ctx, cx, cy - 14, cx - 8, cy - 6, kNavInk, w);
+    drawLine(ctx, cx - 8, cy - 6, cx - 8, cy + 6, kNavInk, w);
+    drawArrow(ctx, cx - 8, cy + 9, 180, 8, kNavInk);
+  } else {
+    float deg = navTurnDegrees(t);
+    float r = deg * static_cast<float>(M_PI) / 180.0f;
+    const float len = deg == 0 ? 14.0f : 11.0f;
+    lv_coord_t ex = clampCoord(cx + len * sinf(r)), ey = clampCoord(cy + 2 - len * cosf(r));
+    drawLine(ctx, cx, a.y2 - 2, cx, cy + 2, kNavInk, w);
+    drawLine(ctx, cx, cy + 2, ex, ey, kNavInk, w);
+    drawArrow(ctx, ex, ey, deg, 8, kNavInk);
+  }
+}
+
+// "350 m" to the nearest 10 m, "2.4 km", or "12 km"
+std::string navDistanceText(int m) {
+  char text[16];
+  if (m < 0) return "";
+  if (m < 1000) {
+    snprintf(text, sizeof(text), "%d m", ((m + 5) / 10) * 10);
+  } else if (m < 10000) {
+    snprintf(text, sizeof(text), "%.1f km", m / 1000.0f);
+  } else {
+    snprintf(text, sizeof(text), "%d km", (m + 500) / 1000);
+  }
+  return text;
+}
+
+void buildNavBanner() {
+  navBanner = plainBox(cluster);
+  lv_obj_set_pos(navBanner, kNavX, kNavY);
+  lv_obj_set_size(navBanner, kNavW, kNavH);
+  lv_obj_set_style_radius(navBanner, 10, 0);
+  lv_obj_set_style_bg_opa(navBanner, LV_OPA_COVER, 0);
+  lv_obj_set_style_bg_color(navBanner, col(kNavFill), 0);
+  lv_obj_set_style_border_width(navBanner, 1, 0);
+  lv_obj_set_style_border_color(navBanner, col(kNavEdge), 0);
+  lv_obj_set_style_text_color(navBanner, col(kNavInk), 0);
+
+  navIcon = plainBox(navBanner);
+  lv_obj_set_size(navIcon, kNavIconSize, kNavIconSize);
+  lv_obj_set_pos(navIcon, 4, (kNavH - kNavIconSize) / 2 - 1);
+  lv_obj_add_event_cb(navIcon, drawNavIcon, LV_EVENT_DRAW_MAIN, nullptr);
+
+  navDist = label(navBanner, &lv_font_montserrat_28, "");
+  lv_obj_set_pos(navDist, 50, 6);
+  lv_obj_set_width(navDist, 104);
+  lv_label_set_long_mode(navDist, LV_LABEL_LONG_CLIP);
+
+  navText = label(navBanner, &lv_font_montserrat_14, "");
+  lv_obj_set_pos(navText, 156, 4);
+  lv_obj_set_size(navText, kNavW - 156 - 84, 36);
+  lv_label_set_long_mode(navText, LV_LABEL_LONG_DOT);
+
+  navLeft = label(navBanner, &lv_font_montserrat_12, "");
+  lv_obj_set_pos(navLeft, kNavW - 80, 5);
+  lv_obj_set_width(navLeft, 74);
+  lv_obj_set_style_text_align(navLeft, LV_TEXT_ALIGN_RIGHT, 0);
+  lv_obj_set_style_text_color(navLeft, col(kNavSoft), 0);
+
+  lv_obj_add_flag(navBanner, LV_OBJ_FLAG_HIDDEN);
 }
 
 // ── Gear and the Rear view page ─────────────────────────────────────────────
@@ -1670,6 +1779,7 @@ void uiBegin() {
   lv_obj_set_style_pad_column(statusRow, 10, 0);
   clusterServer = label(statusRow, &lv_font_montserrat_12);
   clusterGps = label(statusRow, &lv_font_montserrat_12);
+  buildNavBanner();  // over the clock and status while navigating
 
   dialObj = plainBox(cluster);
   lv_obj_set_size(dialObj, 2 * kDialR, 2 * kDialR);
@@ -1847,6 +1957,56 @@ void uiShowRear(bool fresh, float cm) {
   rear.fresh = fresh;
   rear.cm = cm;
   refreshRearPage();
+}
+
+void uiShowNav(bool fresh, const char *turn, int distM, const char *text, int remainingM, int minutes) {
+  if (!fresh) {
+    if (nav.shown) {
+      nav.shown = false;
+      setHidden(navBanner, true);
+    }
+    return;
+  }
+
+  std::string t = turn ? turn : "straight";
+  std::string what = screenText(text ? text : "");
+  bool arrive = t == "arrive";
+  int dist = arrive ? -1 : distM;
+
+  if (t != nav.turn) {
+    nav.turn = t;
+    lv_obj_invalidate(navIcon);
+  }
+  if (dist != nav.dist) {
+    nav.dist = dist;
+    lv_label_set_text(navDist, navDistanceText(dist).c_str());
+  }
+  if (what != nav.text) {
+    nav.text = what;
+    lv_label_set_text(navText, what.c_str());
+    // Without a distance (arriving) the words start where the distance was
+    lv_obj_set_x(navText, arrive ? 50 : 156);
+    lv_obj_set_width(navText, kNavW - (arrive ? 50 : 156) - 84);
+  }
+  if (remainingM != nav.left || minutes != nav.minutes) {
+    nav.left = remainingM;
+    nav.minutes = minutes;
+    std::string left = navDistanceText(remainingM);
+    if (minutes >= 0) {
+      char m[16];
+      if (minutes >= 60) {
+        snprintf(m, sizeof(m), "%d h %d min", minutes / 60, minutes % 60);
+      } else {
+        snprintf(m, sizeof(m), "%d min", minutes);
+      }
+      left += (left.empty() ? "" : "\n") + std::string(m);
+    }
+    lv_label_set_text(navLeft, left.c_str());
+  }
+  if (!nav.shown) {
+    nav.shown = true;
+    setHidden(navBanner, false);
+  }
 }
 
 void uiTick() {

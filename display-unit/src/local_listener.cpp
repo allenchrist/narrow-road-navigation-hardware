@@ -67,6 +67,16 @@ void LocalListener::update(uint16_t port) {
       r.cm = doc["cm"] | -1.0f;
       r.receivedMs = now;
       rear_ = r;
+    } else if (doc["type"] == "nav") {
+      NavReading v;
+      v.on = doc["on"] | false;
+      strlcpy(v.turn, doc["turn"] | "straight", sizeof(v.turn));
+      v.distM = doc["dist"] | -1;
+      strlcpy(v.text, doc["text"] | "", sizeof(v.text));
+      v.remainingM = doc["left"] | -1;
+      v.minutes = doc["min"] | -1;
+      v.receivedMs = now;
+      nav_ = v;
     }
     // anything else is not for this screen
   }

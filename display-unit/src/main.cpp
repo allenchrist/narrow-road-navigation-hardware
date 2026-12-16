@@ -95,6 +95,9 @@ void loop() {
                 b.currentOk);
   const RearReading &r = local.rear();
   uiShowRear(r.receivedMs && now - r.receivedMs < REAR_FRESH_MS, r.cm);
+  const NavReading &n = local.nav();
+  uiShowNav(n.on && n.receivedMs && now - n.receivedMs < NAV_FRESH_MS, n.turn, n.distM, n.text,
+            n.remainingM, n.minutes);
 
   readSerialCommand();
 

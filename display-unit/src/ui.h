@@ -68,6 +68,15 @@ void uiShowBattery(bool fresh, bool ok, float volts, float amps, float percent,
 // range. fresh is false when the sensor has gone quiet.
 void uiShowRear(bool fresh, float cm);
 
+// Turn-by-turn from the Drive Pulse app: a banner across the top of the
+// Cluster page, over the clock, with the turn's arrow, the distance to it,
+// what to do, and the distance and minutes left. fresh is false when the app
+// has gone quiet or said it stopped, and the banner hides.
+// turn: straight, slight_left, left, sharp_left, slight_right, right,
+// sharp_right, uturn, roundabout or arrive. distM, remainingM, minutes: -1
+// when unknown.
+void uiShowNav(bool fresh, const char *turn, int distM, const char *text, int remainingM, int minutes);
+
 // The Battery page, as if its gauge or Back were tapped
 void uiOpenBatteryDetails();
 void uiCloseBatteryDetails();
